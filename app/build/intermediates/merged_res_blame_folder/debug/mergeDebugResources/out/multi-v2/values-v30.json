@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.fadena.mobile.app-mergeDebugResources-42:/values-v30/values-v30.xml",
+            "map": [
+                {
+                    "source": "/home/dracero/.gradle/caches/8.11.1/transforms/902fde261c9d6b549e5bf74d8b5fc53a/transformed/material3-release/res/values-v30/values-v30.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "72",
+                        "endOffsets": "123"
+                    }
+                }
+            ]
+        }
+    ]
+}
