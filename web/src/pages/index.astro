@@ -1,0 +1,953 @@
+---
+import '../styles/app.css';
+const envApiBase = import.meta.env.PUBLIC_API_URL || '';
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b14" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Mobile FADENA · Riego, Balanza 5 kg & OTA</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <h1>Mobile FADENA Web</h1>
+          <p id="active-view-label">Vista actual: Riego + Relé 5V (80mA)</p>
+        </div>
+        <div class="status-chip">
+          <span id="conn-dot" class="dot"></span>
+          <span id="conn-text">Iniciando...</span>
+        </div>
+      </header>
+
+      <!-- Navegación principal: botón directo Riego <-> Peso + Centro OTA -->
+      <nav class="view-nav">
+        <button id="btn-toggle-view" class="btn btn-primary-switch" type="button">
+          ⚖️ Cambiar a Vista de Peso (Balanza 5 kg)
+        </button>
+        <button id="btn-tab-ota" class="btn btn-ota-tab" type="button">
+          📡 Actualizaciones OTA
+        </button>
+      </nav>
+
+      <!-- Selector de conexión (Wi-Fi Backend / Web Bluetooth) -->
+      <section id="conn-panel" class="card">
+        <div class="mode-row">
+          <button id="mode-wifi" class="btn active-mode" type="button">Wi-Fi (Backend)</button>
+          <button id="mode-ble" class="btn" type="button">Bluetooth (Web BLE)</button>
+        </div>
+
+        <div id="wifi-controls" class="input-row">
+          <input
+            id="api-url-input"
+            class="field"
+            type="url"
+            value={envApiBase}
+            placeholder="http://192.168.0.86:8000"
+            aria-label="URL Backend FastAPI"
+          />
+          <button id="btn-refresh-wifi" class="btn cyan" type="button">Conectar / Actualizar</button>
+        </div>
+
+        <div id="ble-controls" class="input-row hidden">
+          <p id="ble-target-desc" class="muted-text" style="flex:1; min-width:220px;">
+            Dispositivo destino: ESP32-Riego-IoT (Servicio 0x181A)
+          </p>
+          <button id="btn-ble-connect" class="btn cyan" type="button">Conectar BLE</button>
+          <button id="btn-ble-disconnect" class="btn" type="button">Desconectar</button>
+        </div>
+
+        <p id="status-detail" class="muted-text">Esperando conexión...</p>
+        <div id="action-banner" class="action-banner"></div>
+      </section>
+
+      <!-- ================= VISTA 1: RIEGO + RELÉ 5V 80mA ================= -->
+      <section id="view-riego" class="info-list" style="gap: 14px;">
+        <div class="hero-grid">
+          <article class="hero-card">
+            <span class="card-title">Temperatura</span>
+            <span id="r-temp" class="hero-val temp-color">--.-°C</span>
+          </article>
+          <article class="hero-card">
+            <span class="card-title">Humedad</span>
+            <span id="r-hum" class="hero-val hum-color">--.-%</span>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="info-list">
+            <div class="info-row">
+              <span>Relé 5V 80mA / Bomba</span>
+              <strong id="r-relay">--</strong>
+            </div>
+            <div class="info-row">
+              <span>VPD (Déficit Presión Vapor)</span>
+              <strong id="r-vpd">-- kPa</strong>
+            </div>
+            <div class="info-row">
+              <span>Ubicación</span>
+              <strong id="r-loc">--</strong>
+            </div>
+            <div class="info-row">
+              <span>Última lectura</span>
+              <strong id="r-time">--:--:--</strong>
+            </div>
+          </div>
+          <hr class="divider" />
+          <span class="card-title">Última decisión IA</span>
+          <p id="r-reason" class="muted-text" style="color: #cbd5e1;">
+            Esperando análisis del backend...
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="card-title">Historial reciente (Temp / Hum)</span>
+          <svg id="r-chart" viewBox="0 0 500 100" width="100%" height="100" preserveAspectRatio="none">
+            <text x="12" y="55" fill="#64748b" font-size="12">Esperando lecturas...</text>
+          </svg>
+        </article>
+
+        <div class="actions-grid">
+          <button id="btn-regar" class="btn green" type="button">💧 Regar</button>
+          <button id="btn-no-regar" class="btn" type="button">⏸️ Detener</button>
+          <button id="btn-riego-reset" class="btn amber" type="button">🔄 Reiniciar ESP32</button>
+        </div>
+      </section>
+
+      <!-- ================= VISTA 2: PESO (BALANZA 5 KG HX711) ================= -->
+      <section id="view-peso" class="info-list hidden" style="gap: 14px;">
+        <div class="hero-grid">
+          <article class="hero-card">
+            <span class="card-title">Peso (Gramos)</span>
+            <span id="w-grams" class="hero-val weight-color">--.- g</span>
+          </article>
+          <article class="hero-card">
+            <span class="card-title">Peso (Kilogramos)</span>
+            <span id="w-kg" class="hero-val hum-color">-.--- kg</span>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="info-row">
+            <span>Capacidad balanza (0 – 5000 g)</span>
+            <strong id="w-cap-label">0 / 5000 g</strong>
+          </div>
+          <div class="progress-track">
+            <div id="w-progress" class="progress-fill"></div>
+          </div>
+          <hr class="divider" />
+          <div class="info-list">
+            <div class="info-row">
+              <span>Estado lectura</span>
+              <strong id="w-status">--</strong>
+            </div>
+            <div class="info-row">
+              <span>Módulo</span>
+              <strong>Celda 5 kg + HX711 24-bit</strong>
+            </div>
+            <div class="info-row">
+              <span>Factor calibración</span>
+              <strong id="w-factor">--</strong>
+            </div>
+            <div class="info-row">
+              <span>ADC crudo (raw)</span>
+              <strong id="w-raw">--</strong>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <span class="card-title">Historial reciente (Peso en g)</span>
+          <svg id="w-chart" viewBox="0 0 500 100" width="100%" height="100" preserveAspectRatio="none">
+            <text x="12" y="55" fill="#64748b" font-size="12">Esperando lecturas de balanza...</text>
+          </svg>
+        </article>
+
+        <article class="card">
+          <span class="card-title">Controles y Calibración HX711</span>
+          <div class="actions-grid">
+            <button id="btn-tare" class="btn green" type="button">⚖️ Tarar (Poner a 0 g)</button>
+            <button id="btn-scale-reset" class="btn amber" type="button">🔄 Reiniciar Balanza</button>
+          </div>
+          <div class="input-row">
+            <input
+              id="cal-grams-input"
+              class="field"
+              type="number"
+              min="1"
+              step="any"
+              value="1000"
+              placeholder="Peso patrón en gramos (ej: 1000)"
+              aria-label="Peso patrón en gramos"
+            />
+            <button id="btn-calibrate" class="btn cyan" type="button">Calibrar</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================= VISTA 3: CENTRO DE ACTUALIZACIONES OTA ================= -->
+      <section id="view-ota" class="info-list hidden" style="gap: 14px;">
+        <article class="card">
+          <div class="topbar">
+            <div>
+              <h2 style="margin:0; font-size:1.1rem;">Centro de Descargas y Actualización OTA</h2>
+              <p class="muted-text">
+                Descarga los firmwares listos para ESP32 o envíalos por OTA (HTTP o WebREPL Wi-Fi).
+              </p>
+            </div>
+            <button id="btn-back-from-ota" class="btn" type="button">← Volver a telemetría</button>
+          </div>
+        </article>
+
+        <div id="ota-cards-container" class="ota-grid">
+          <article class="card">
+            <p class="muted-text">Cargando catálogo de firmwares (/ota/manifest.json)...</p>
+          </article>
+        </div>
+
+        <!-- Visor de código fuente -->
+        <article id="ota-code-modal" class="card hidden">
+          <div class="topbar">
+            <strong id="ota-code-title">main.py</strong>
+            <button id="btn-close-code" class="btn" type="button">Cerrar vista</button>
+          </div>
+          <pre id="ota-code-content" class="code-preview"></pre>
+        </article>
+
+        <!-- Subida directa WebREPL OTA desde el navegador -->
+        <article class="card">
+          <span class="card-title">Subir OTA directo al ESP32 vía WebREPL (puerto 8266)</span>
+          <p class="muted-text">
+            Envía <code>main.py</code> directo a la flash del ESP32 en tu red local.
+            Nota: los navegadores requieren abrir esta web en <code>http://</code> (no <code>https://</code>) para conectar por <code>ws://</code>.
+          </p>
+          <div class="input-row">
+            <select id="webrepl-fw-select" class="field" aria-label="Firmware a subir">
+              <option value="/ota/riego/main.py">Firmware Riego + Relé 5V (/ota/riego/main.py)</option>
+              <option value="/ota/balanza/main.py">Firmware Balanza 5 kg HX711 (/ota/balanza/main.py)</option>
+              <option value="local">Archivo .py local desde tu PC</option>
+            </select>
+            <input id="webrepl-local-file" class="field hidden" type="file" accept=".py" />
+          </div>
+          <div class="input-row">
+            <input
+              id="webrepl-ip"
+              class="field"
+              type="text"
+              value="192.168.0.37"
+              placeholder="IP local del ESP32 (ej. 192.168.0.37)"
+            />
+            <input
+              id="webrepl-pass"
+              class="field"
+              type="password"
+              placeholder="WEBREPL_PASS (4-9 caracteres)"
+            />
+            <button id="btn-webrepl-upload" class="btn green" type="button">
+              🚀 Subir /main.py por WebREPL
+            </button>
+          </div>
+          <div class="progress-track">
+            <div id="webrepl-progress" class="progress-fill"></div>
+          </div>
+          <pre id="webrepl-log" class="code-preview" style="max-height:150px;">Listo para subir por WebREPL.</pre>
+        </article>
+
+        <!-- Descarga APK Android desde Backend -->
+        <article class="card">
+          <div class="info-row">
+            <div>
+              <strong>App Android Mobile_FADENA (.apk)</strong>
+              <p class="muted-text">Descarga directa si el servidor backend está corriendo.</p>
+            </div>
+            <a id="apk-download-link" class="btn cyan" href="http://192.168.0.86:8000/api/mobile/Mobile_FADENA.apk" target="_blank" rel="noreferrer">
+              📱 Descargar APK
+            </a>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <script define:vars={{ envApiBase }}>
+      const el = (id) => document.getElementById(id);
+      const inferredApiBase =
+        envApiBase || `${window.location.protocol}//${window.location.hostname || '192.168.0.86'}:8000`;
+
+      const BLE_TARGETS = {
+        riego: {
+          name: 'ESP32-Riego-IoT',
+          service: 0x181a,
+          tempChar: 0x2a6e,
+          humChar: 0x2a6f,
+          cmdChar: 'a0010002-fada-4e41-8000-00805f9b34fb',
+        },
+        balanza: {
+          name: 'ESP32-Balanza-IoT',
+          service: 0x181d,
+          weightChar: 0x2a9d,
+          cmdChar: 'a0010001-fada-4e41-8000-00805f9b34fb',
+        },
+      };
+
+      const state = {
+        activeView: 'riego', // 'riego' | 'peso' | 'ota'
+        lastSensorView: 'riego',
+        mode: 'wifi', // 'wifi' | 'ble'
+        apiBase: localStorage.getItem('fadena_api_base') || inferredApiBase,
+        riegoHistory: [],
+        pesoHistory: [],
+        pollTimer: null,
+        bleTimer: null,
+        bleServer: null,
+        bleCmdChar: null,
+        bleTarget: null,
+      };
+
+      el('api-url-input').value = state.apiBase;
+
+      function cleanApiBase() {
+        return (el('api-url-input').value || inferredApiBase).trim().replace(/\/+$/, '');
+      }
+
+      function setBanner(text, isError = false) {
+        const b = el('action-banner');
+        b.textContent = text;
+        b.style.color = isError ? 'var(--rose)' : 'var(--cyan)';
+      }
+
+      function setStatus(ok, chipText, detailText) {
+        el('conn-dot').className = ok ? 'dot ok' : 'dot err';
+        el('conn-text').textContent = chipText;
+        if (detailText) el('status-detail').textContent = detailText;
+      }
+
+      function fmtTime(ts) {
+        if (!ts) return new Date().toLocaleTimeString();
+        return new Date(ts * 1000).toLocaleTimeString();
+      }
+
+      function renderRiegoChart() {
+        const svg = el('r-chart');
+        if (state.riegoHistory.length < 2) return;
+        const w = 500, h = 100, pad = 8;
+        const slice = state.riegoHistory.slice(-24);
+        const stepX = (w - pad * 2) / Math.max(1, slice.length - 1);
+        const pathFor = (key, minV, maxV) =>
+          slice
+            .map((p, i) => {
+              const v = Number(p[key] ?? 0);
+              const norm = Math.min(1, Math.max(0, (v - minV) / (maxV - minV)));
+              const x = pad + i * stepX;
+              const y = h - pad - norm * (h - pad * 2);
+              return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' ');
+        svg.innerHTML = `
+          <path d="${pathFor('humidity', 0, 100)}" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" />
+          <path d="${pathFor('temperature', 0, 50)}" fill="none" stroke="#fb7185" stroke-width="2.5" stroke-linecap="round" />
+        `;
+      }
+
+      function renderPesoChart() {
+        const svg = el('w-chart');
+        if (state.pesoHistory.length < 2) return;
+        const w = 500, h = 100, pad = 8;
+        const slice = state.pesoHistory.slice(-24);
+        const maxG = Math.max(500, ...slice.map((p) => Number(p.weight_g || 0)));
+        const stepX = (w - pad * 2) / Math.max(1, slice.length - 1);
+        const d = slice
+          .map((p, i) => {
+            const v = Math.max(0, Number(p.weight_g ?? 0));
+            const norm = Math.min(1, v / maxG);
+            const x = pad + i * stepX;
+            const y = h - pad - norm * (h - pad * 2);
+            return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ');
+        svg.innerHTML = `<path d="${d}" fill="none" stroke="#34d399" stroke-width="2.8" stroke-linecap="round" />`;
+      }
+
+      function applyRiegoData(s) {
+        if (!s) return;
+        if (s.temperature != null) el('r-temp').textContent = `${Number(s.temperature).toFixed(1)}°C`;
+        if (s.humidity != null) el('r-hum').textContent = `${Number(s.humidity).toFixed(1)}%`;
+        el('r-relay').textContent = s.irrigation_active ? 'ACTIVA (ON)' : 'APAGADA (OFF)';
+        el('r-vpd').textContent = s.vpd_kpa != null ? `${s.vpd_kpa} kPa` : '-- kPa';
+        el('r-time').textContent = fmtTime(s.last_update);
+        if (s.temperature != null && s.humidity != null) {
+          state.riegoHistory.push({ temperature: s.temperature, humidity: s.humidity });
+          if (state.riegoHistory.length > 30) state.riegoHistory.shift();
+          renderRiegoChart();
+        }
+      }
+
+      function applyPesoData(s) {
+        if (!s) return;
+        const g = s.weight_g != null ? Number(s.weight_g) : null;
+        const maxCap = Number(s.max_capacity_g || 5000);
+        const overload = Boolean(s.overload) || (g != null && g > maxCap);
+        if (g != null) {
+          const kg = s.weight_kg != null ? Number(s.weight_kg) : g / 1000;
+          el('w-grams').textContent = `${g.toFixed(1)} g`;
+          el('w-grams').className = `hero-val ${overload ? 'weight-overload' : 'weight-color'}`;
+          el('w-kg').textContent = `${kg.toFixed(3)} kg`;
+
+          const clamped = Math.max(0, g);
+          const pct = Math.min(100, (clamped / Math.max(1, maxCap)) * 100);
+          el('w-cap-label').textContent = `${clamped.toFixed(0)} / ${maxCap.toFixed(0)} g`;
+          const fill = el('w-progress');
+          fill.style.width = `${pct.toFixed(1)}%`;
+          fill.style.background = overload
+            ? 'var(--rose)'
+            : pct >= 80
+              ? 'var(--amber)'
+              : 'var(--emerald)';
+
+          state.pesoHistory.push({ weight_g: g });
+          if (state.pesoHistory.length > 30) state.pesoHistory.shift();
+          renderPesoChart();
+        }
+        el('w-status').textContent = overload
+          ? 'SOBRECARGA (> 5 kg)'
+          : s.stable
+            ? 'Estable'
+            : g != null
+              ? 'Midiendo...'
+              : '--';
+        if (s.scale_factor != null) el('w-factor').textContent = Number(s.scale_factor).toFixed(2);
+        if (s.raw != null) el('w-raw').textContent = String(s.raw);
+      }
+
+      function updateViewUI() {
+        const isRiego = state.activeView === 'riego';
+        const isPeso = state.activeView === 'peso';
+        const isOta = state.activeView === 'ota';
+
+        el('view-riego').classList.toggle('hidden', !isRiego);
+        el('view-peso').classList.toggle('hidden', !isPeso);
+        el('view-ota').classList.toggle('hidden', !isOta);
+        el('conn-panel').classList.toggle('hidden', isOta);
+        el('btn-tab-ota').classList.toggle('active', isOta);
+
+        const targetSensor = isOta ? state.lastSensorView : state.activeView;
+        if (targetSensor === 'riego') {
+          el('btn-toggle-view').textContent = '⚖️ Cambiar a Vista de Peso (Balanza 5 kg)';
+          el('active-view-label').textContent = isOta
+            ? 'Centro de Actualizaciones OTA'
+            : 'Vista actual: Riego + Relé 5V (80mA)';
+          el('ble-target-desc').textContent =
+            'Dispositivo destino: ESP32-Riego-IoT (Servicio 0x181A)';
+        } else {
+          el('btn-toggle-view').textContent = '🌱 Cambiar a Vista de Riego';
+          el('active-view-label').textContent = isOta
+            ? 'Centro de Actualizaciones OTA'
+            : 'Vista actual: Balanza HX711 (5 kg)';
+          el('ble-target-desc').textContent =
+            'Dispositivo destino: ESP32-Balanza-IoT (Servicio 0x181D)';
+        }
+      }
+
+      function switchView(nextView) {
+        if (nextView !== 'ota') state.lastSensorView = nextView;
+        state.activeView = nextView;
+        setBanner('');
+        updateViewUI();
+
+        if (state.mode === 'ble') {
+          disconnectBle();
+          const cfg = BLE_TARGETS[state.lastSensorView];
+          setStatus(false, 'BLE listo', `Listo para conectar a ${cfg.name}`);
+        } else if (nextView !== 'ota') {
+          startWifiPolling();
+        }
+      }
+
+      async function pollWifiOnce() {
+        if (state.mode !== 'wifi' || state.activeView === 'ota') return;
+        const base = cleanApiBase();
+        localStorage.setItem('fadena_api_base', base);
+        el('apk-download-link').href = `${base}/api/mobile/Mobile_FADENA.apk`;
+
+        try {
+          if (state.activeView === 'riego') {
+            const resp = await fetch(`${base}/api/status`);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+            if (data.location?.name) el('r-loc').textContent = data.location.name;
+            if (Array.isArray(data.history) && state.riegoHistory.length === 0) {
+              state.riegoHistory = data.history.slice(-24);
+              renderRiegoChart();
+            }
+            applyRiegoData(data.sensor);
+            if (data.scale) applyPesoData(data.scale);
+            if (data.last_pipeline?.orchestrator?.reasoning) {
+              el('r-reason').textContent = data.last_pipeline.orchestrator.reasoning;
+            }
+            const mqttOk = Boolean(data.mqtt?.connected);
+            const hasReading = data.sensor?.last_update != null;
+            setStatus(
+              true,
+              mqttOk ? 'En línea · MQTT OK' : 'Backend OK · MQTT reconectando',
+              hasReading
+                ? `Conectado a ${base}`
+                : `Conectado a ${base} (esperando lectura del ESP32 de riego...)`,
+            );
+          } else {
+            let resp = await fetch(`${base}/api/scale/status`);
+            if (resp.status === 404) {
+              resp = await fetch(`${base}/api/status`);
+              if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+              const data = await resp.json();
+              if (data.scale) {
+                applyPesoData(data.scale);
+                setStatus(true, 'Balanza Wi-Fi OK', `Conectado a ${base}`);
+              } else {
+                setStatus(
+                  true,
+                  'Backend sin balanza',
+                  'El backend respondió sin telemetría de balanza; puedes usar Web BLE directo con ESP32-Balanza-IoT.',
+                );
+              }
+              return;
+            }
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+            applyPesoData(data.scale || data);
+            const mqttOk = Boolean(data.mqtt?.connected);
+            const hasWeight = data.scale?.last_update != null;
+            setStatus(
+              true,
+              mqttOk ? 'Balanza Wi-Fi · MQTT OK' : 'Balanza Wi-Fi · MQTT reconectando',
+              hasWeight
+                ? `Conectado a ${base}/api/scale/status`
+                : `Conectado a ${base} (esperando lectura del ESP32 de balanza...)`,
+            );
+          }
+        } catch (err) {
+          setStatus(false, 'Offline', `Sin conexión con ${base} (${err.message})`);
+        }
+      }
+
+      function startWifiPolling() {
+        stopWifiPolling();
+        pollWifiOnce();
+        const intervalMs = state.activeView === 'peso' ? 2000 : 4000;
+        state.pollTimer = setInterval(pollWifiOnce, intervalMs);
+      }
+
+      function stopWifiPolling() {
+        if (state.pollTimer) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+        }
+      }
+
+      function disconnectBle() {
+        if (state.bleTimer) {
+          clearInterval(state.bleTimer);
+          state.bleTimer = null;
+        }
+        try {
+          if (state.bleServer?.connected) state.bleServer.disconnect();
+        } catch {}
+        state.bleServer = null;
+        state.bleCmdChar = null;
+        state.bleTarget = null;
+      }
+
+      async function connectBle() {
+        if (!navigator.bluetooth) {
+          setBanner(
+            'Web Bluetooth requiere Chrome/Edge en localhost o HTTPS. Usa Wi-Fi o la App Android.',
+            true,
+          );
+          return;
+        }
+        disconnectBle();
+        const viewKey = state.lastSensorView;
+        const cfg = BLE_TARGETS[viewKey];
+        try {
+          setStatus(false, 'Buscando BLE...', `Escaneando ${cfg.name}...`);
+          const device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: cfg.name }],
+            optionalServices: [cfg.service],
+          });
+          device.addEventListener('gattserverdisconnected', () => {
+            disconnectBle();
+            setStatus(false, 'BLE desconectado', `Desconectado de ${cfg.name}`);
+          });
+          const server = await device.gatt.connect();
+          state.bleServer = server;
+          state.bleTarget = viewKey;
+          const svc = await server.getPrimaryService(cfg.service);
+
+          if (viewKey === 'riego') {
+            const tempChar = await svc.getCharacteristic(cfg.tempChar);
+            const humChar = await svc.getCharacteristic(cfg.humChar);
+            let relayChar = null;
+            try {
+              relayChar = await svc.getCharacteristic(cfg.cmdChar);
+            } catch {}
+            state.bleCmdChar = relayChar;
+
+            const readRiego = async () => {
+              const tv = await tempChar.readValue();
+              const hv = await humChar.readValue();
+              let active = false;
+              if (relayChar) {
+                try {
+                  const rv = await relayChar.readValue();
+                  active = rv.getUint8(0) !== 0;
+                } catch {}
+              }
+              applyRiegoData({
+                temperature: tv.getInt16(0, true) / 100,
+                humidity: hv.getUint16(0, true) / 100,
+                irrigation_active: active,
+                last_update: Date.now() / 1000,
+              });
+            };
+            await readRiego();
+            state.bleTimer = setInterval(readRiego, 5000);
+          } else {
+            const weightChar = await svc.getCharacteristic(cfg.weightChar);
+            try {
+              state.bleCmdChar = await svc.getCharacteristic(cfg.cmdChar);
+            } catch {}
+
+            const readWeight = async () => {
+              const wv = await weightChar.readValue();
+              if (wv.byteLength >= 5) {
+                const grams = wv.getInt32(0, true) / 10;
+                const flags = wv.getUint8(4);
+                applyPesoData({
+                  weight_g: grams,
+                  weight_kg: grams / 1000,
+                  stable: (flags & 1) !== 0,
+                  overload: (flags & 2) !== 0,
+                  max_capacity_g: 5000,
+                });
+              }
+            };
+            await readWeight();
+            state.bleTimer = setInterval(readWeight, 2000);
+          }
+          setStatus(true, `BLE (${cfg.name})`, `Conectado directo a ${cfg.name}`);
+        } catch (err) {
+          setStatus(false, 'BLE error', `Error BLE: ${err.message}`);
+        }
+      }
+
+      async function sendDeviceCommand(target, cmd) {
+        if (state.mode === 'ble' && state.activeView !== 'ota') {
+          if (!state.bleCmdChar || state.bleTarget !== target) {
+            setBanner(`Conecta primero a ${BLE_TARGETS[target].name} por BLE`, true);
+            return false;
+          }
+          try {
+            const bytes = new TextEncoder().encode(cmd);
+            await state.bleCmdChar.writeValue(bytes);
+            setBanner(`✓ Comando BLE '${cmd}' enviado`);
+            return true;
+          } catch (err) {
+            setBanner(`✗ Error BLE: ${err.message}`, true);
+            return false;
+          }
+        }
+
+        const base = cleanApiBase();
+        const endpoint = target === 'riego' ? '/api/command' : '/api/scale/command';
+        try {
+          const resp = await fetch(`${base}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: cmd }),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          setBanner(`✓ Comando '${cmd}' enviado a ${endpoint}`);
+          setTimeout(pollWifiOnce, 350);
+          return true;
+        } catch (err) {
+          setBanner(`✗ Error enviando '${cmd}': ${err.message}`, true);
+          return false;
+        }
+      }
+
+      // ================= OTA MANIFEST & UI =================
+      async function loadOtaManifest() {
+        const container = el('ota-cards-container');
+        try {
+          const resp = await fetch('/ota/manifest.json', { cache: 'no-store' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const manifest = await resp.json();
+          container.innerHTML = '';
+
+          for (const fw of manifest.firmwares) {
+            const fullUrl = `${window.location.origin}${fw.urlPath}`;
+            const card = document.createElement('article');
+            card.className = 'card';
+            card.innerHTML = `
+              <div class="topbar">
+                <strong>${fw.name}</strong>
+                <span class="badge">v${fw.version}</span>
+              </div>
+              <p class="muted-text">${fw.description}</p>
+              <div class="info-list">
+                <div class="info-row"><span>Hardware</span><strong>${fw.hardware}</strong></div>
+                <div class="info-row"><span>Tamaño</span><strong>${fw.bytes} bytes</strong></div>
+                <div class="info-row"><span>Topic MQTT cmd</span><strong class="mono">${fw.mqttTopicCmd}</strong></div>
+                <div class="info-row"><span>BLE</span><strong>${fw.bleName}</strong></div>
+                <div class="info-row"><span>SHA-256</span><strong class="mono">${fw.sha256.slice(0, 16)}…</strong></div>
+              </div>
+              <div class="actions-grid">
+                <a class="btn green" href="${fw.urlPath}" download="${fw.downloadName}">⬇ Descargar main.py</a>
+                <button class="btn cyan btn-view-code" type="button">👁 Ver código</button>
+                <button class="btn btn-copy-url" type="button">📋 Copiar URL OTA</button>
+              </div>
+              <hr class="divider" />
+              <span class="card-title">Enviar actualización OTA HTTP (ota:&lt;url&gt;)</span>
+              <div class="input-row">
+                <input class="field ota-url-field" type="url" value="${fullUrl}" />
+                <button class="btn amber btn-push-ota" type="button">Enviar OTA</button>
+              </div>
+            `;
+
+            card.querySelector('.btn-view-code').addEventListener('click', async () => {
+              const r = await fetch(fw.urlPath);
+              el('ota-code-title').textContent = `${fw.id}/main.py (v${fw.version})`;
+              el('ota-code-content').textContent = await r.text();
+              el('ota-code-modal').classList.remove('hidden');
+            });
+
+            card.querySelector('.btn-copy-url').addEventListener('click', async () => {
+              const urlVal = card.querySelector('.ota-url-field').value.trim();
+              try {
+                await navigator.clipboard.writeText(urlVal);
+                alert(`URL OTA copiada:\n${urlVal}`);
+              } catch {
+                prompt('Copia la URL OTA:', urlVal);
+              }
+            });
+
+            card.querySelector('.btn-push-ota').addEventListener('click', async () => {
+              const urlVal = card.querySelector('.ota-url-field').value.trim();
+              if (!urlVal) return;
+              const target = fw.id === 'riego' ? 'riego' : 'balanza';
+              const base = cleanApiBase();
+              const endpoint = target === 'riego' ? '/api/command' : '/api/scale/command';
+              try {
+                const r = await fetch(`${base}${endpoint}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ command: `ota:${urlVal}` }),
+                });
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                alert(`Comando ota:${urlVal} enviado vía ${endpoint}`);
+              } catch (err) {
+                alert(`No se pudo enviar vía Backend (${err.message}). Puedes usar WebREPL abajo o descargar main.py.`);
+              }
+            });
+
+            container.appendChild(card);
+          }
+        } catch (err) {
+          container.innerHTML = `<article class="card"><p class="muted-text">Error cargando manifest OTA: ${err.message}</p></article>`;
+        }
+      }
+
+      // ================= WEBREPL BINARY PUT CLIENT =================
+      function appendReplLog(msg) {
+        const log = el('webrepl-log');
+        log.textContent += `\n${msg}`;
+        log.scrollTop = log.scrollHeight;
+      }
+
+      function buildWebReplPutHeader(destName, fileLen) {
+        // MicroPython WebREPL struct: <2sBBQLH64s (82 bytes)
+        const buf = new ArrayBuffer(82);
+        const view = new DataView(buf);
+        const u8 = new Uint8Array(buf);
+        u8[0] = 0x57; // 'W'
+        u8[1] = 0x41; // 'A'
+        view.setUint8(2, 1); // WEBREPL_PUT_FILE
+        view.setUint8(3, 0); // flags
+        view.setBigUint64(4, 0n, true);
+        view.setUint32(12, fileLen, true);
+        const nameBytes = new TextEncoder().encode(destName.slice(0, 63));
+        view.setUint16(16, nameBytes.length, true);
+        u8.set(nameBytes, 18);
+        return u8;
+      }
+
+      async function uploadViaWebRepl() {
+        const ip = el('webrepl-ip').value.trim();
+        const pass = el('webrepl-pass').value;
+        const fwChoice = el('webrepl-fw-select').value;
+        const prog = el('webrepl-progress');
+        el('webrepl-log').textContent = 'Preparando archivo...';
+        prog.style.width = '0%';
+
+        if (!ip || !pass) {
+          appendReplLog('✗ Ingresa IP local del ESP32 y WEBREPL_PASS.');
+          return;
+        }
+        if (window.location.protocol === 'https:') {
+          appendReplLog('✗ Estás en HTTPS; abre la web por http:// para usar ws://.');
+          return;
+        }
+
+        let fileBytes;
+        try {
+          if (fwChoice === 'local') {
+            const file = el('webrepl-local-file').files?.[0];
+            if (!file) throw new Error('Selecciona un archivo .py local.');
+            fileBytes = new Uint8Array(await file.arrayBuffer());
+          } else {
+            const resp = await fetch(fwChoice, { cache: 'no-store' });
+            if (!resp.ok) throw new Error(`No se pudo descargar ${fwChoice}`);
+            fileBytes = new Uint8Array(await resp.arrayBuffer());
+          }
+        } catch (err) {
+          appendReplLog(`✗ ${err.message}`);
+          return;
+        }
+
+        const wsUrl = `ws://${ip}:8266`;
+        appendReplLog(`Conectando a ${wsUrl} (${fileBytes.length} bytes)...`);
+
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+
+        let stage = 'auth';
+        let offset = 0;
+        const chunkSize = 1024;
+        let textBuf = '';
+
+        function sendNextChunk() {
+          if (offset >= fileBytes.length) {
+            stage = 'done_wait';
+            return;
+          }
+          const end = Math.min(offset + chunkSize, fileBytes.length);
+          ws.send(fileBytes.slice(offset, end));
+          offset = end;
+          const pct = Math.round((offset / fileBytes.length) * 100);
+          prog.style.width = `${pct}%`;
+          if (offset < fileBytes.length) {
+            setTimeout(sendNextChunk, 20);
+          } else {
+            stage = 'done_wait';
+          }
+        }
+
+        ws.onerror = () => appendReplLog('✗ Error de conexión WebSocket (revisa IP, puerto 8266 y red local).');
+
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            textBuf += ev.data;
+            if (stage === 'auth' && textBuf.includes('Password:')) {
+              textBuf = '';
+              ws.send(pass + '\r\n');
+            } else if (stage === 'auth' && (textBuf.includes('WebREPL connected') || textBuf.includes('>>>'))) {
+              appendReplLog('✓ Autenticado. Enviando cabecera /main.py...');
+              stage = 'put_hdr';
+              ws.send(buildWebReplPutHeader('/main.py', fileBytes.length));
+            } else if (textBuf.includes('Access denied')) {
+              appendReplLog('✗ WEBREPL_PASS incorrecta.');
+              ws.close();
+            }
+          } else if (ev.data instanceof ArrayBuffer) {
+            const view = new DataView(ev.data);
+            if (view.byteLength >= 4 && view.getUint8(0) === 0x57 && view.getUint8(1) === 0x42) {
+              const code = view.getUint16(2, true);
+              if (code !== 0) {
+                appendReplLog(`✗ Error WebREPL código ${code}`);
+                ws.close();
+                return;
+              }
+              if (stage === 'put_hdr') {
+                stage = 'sending';
+                appendReplLog('Enviando bloques...');
+                sendNextChunk();
+              } else if (stage === 'done_wait') {
+                appendReplLog('✓ /main.py subido correctamente. Reiniciando ESP32...');
+                ws.send('\r\nimport machine; machine.reset()\r\n');
+                setTimeout(() => ws.close(), 600);
+              }
+            }
+          }
+        };
+      }
+
+      // ================= EVENT LISTENERS =================
+      el('btn-toggle-view').addEventListener('click', () => {
+        if (state.activeView === 'ota') {
+          switchView(state.lastSensorView === 'riego' ? 'peso' : 'riego');
+        } else {
+          switchView(state.activeView === 'riego' ? 'peso' : 'riego');
+        }
+      });
+
+      el('btn-tab-ota').addEventListener('click', () => switchView('ota'));
+      el('btn-back-from-ota').addEventListener('click', () => switchView(state.lastSensorView));
+      el('btn-close-code').addEventListener('click', () => el('ota-code-modal').classList.add('hidden'));
+
+      el('mode-wifi').addEventListener('click', () => {
+        state.mode = 'wifi';
+        disconnectBle();
+        el('mode-wifi').classList.add('active-mode');
+        el('mode-ble').classList.remove('active-mode');
+        el('wifi-controls').classList.remove('hidden');
+        el('ble-controls').classList.add('hidden');
+        startWifiPolling();
+      });
+
+      el('mode-ble').addEventListener('click', () => {
+        state.mode = 'ble';
+        stopWifiPolling();
+        el('mode-ble').classList.add('active-mode');
+        el('mode-wifi').classList.remove('active-mode');
+        el('ble-controls').classList.remove('hidden');
+        el('wifi-controls').classList.add('hidden');
+        const cfg = BLE_TARGETS[state.lastSensorView];
+        setStatus(false, 'BLE listo', `Listo para conectar por Web BLE a ${cfg.name}`);
+      });
+
+      el('btn-refresh-wifi').addEventListener('click', startWifiPolling);
+      el('btn-ble-connect').addEventListener('click', connectBle);
+      el('btn-ble-disconnect').addEventListener('click', () => {
+        disconnectBle();
+        setStatus(false, 'BLE desconectado', 'Bluetooth desconectado');
+      });
+
+      el('btn-regar').addEventListener('click', () => sendDeviceCommand('riego', 'regar'));
+      el('btn-no-regar').addEventListener('click', () => sendDeviceCommand('riego', 'no_regar'));
+      el('btn-riego-reset').addEventListener('click', () => sendDeviceCommand('riego', 'reset'));
+
+      el('btn-tare').addEventListener('click', () => sendDeviceCommand('balanza', 'tare'));
+      el('btn-scale-reset').addEventListener('click', () => sendDeviceCommand('balanza', 'reset'));
+      el('btn-calibrate').addEventListener('click', () => {
+        const val = parseFloat(el('cal-grams-input').value);
+        if (!Number.isFinite(val) || val <= 0) {
+          setBanner('✗ Ingresa un peso patrón válido en gramos (> 0)', true);
+          return;
+        }
+        sendDeviceCommand('balanza', `cal:${val}`);
+      });
+
+      el('webrepl-fw-select').addEventListener('change', (ev) => {
+        el('webrepl-local-file').classList.toggle('hidden', ev.target.value !== 'local');
+      });
+      el('btn-webrepl-upload').addEventListener('click', uploadViaWebRepl);
+
+      updateViewUI();
+      loadOtaManifest();
+      startWifiPolling();
+    </script>
+  </body>
+</html>

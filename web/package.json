@@ -1,0 +1,22 @@
+{
+  "name": "mobile-fadena-web",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "sync-ota": "node scripts/sync-ota.mjs",
+    "predev": "node scripts/sync-ota.mjs",
+    "dev": "node scripts/dev.mjs",
+    "dev:astro": "astro dev --host",
+    "dev:api": "node scripts/api-server.mjs",
+    "start": "node scripts/api-server.mjs",
+    "prebuild": "node scripts/sync-ota.mjs",
+    "build": "astro build",
+    "preview": "astro preview --host",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "astro": "^7.5.2",
+    "mqtt": "^5.18.0"
+  }
+}
