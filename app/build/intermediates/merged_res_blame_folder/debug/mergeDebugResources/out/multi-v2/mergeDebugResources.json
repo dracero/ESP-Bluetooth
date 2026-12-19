@@ -5324,7 +5324,7 @@
                     }
                 },
                 {
-                    "source": "/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/res/values/strings.xml",
+                    "source": "/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/res/values/strings.xml",
                     "from": {
                         "startLines": "1",
                         "startColumns": "4",
@@ -5392,7 +5392,7 @@
                     }
                 },
                 {
-                    "source": "/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/res/values/themes.xml",
+                    "source": "/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/res/values/themes.xml",
                     "from": {
                         "startLines": "1",
                         "startColumns": "4",

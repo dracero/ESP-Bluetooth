@@ -1,93 +1,69 @@
-# Mobile_FADENA — App Nativa Android (Kotlin + Jetpack Compose)
+# Mobile_FADENA — App Android, Firmwares ESP32 (Riego + Balanza HX711) y Web Astro OTA
 
-Aplicación nativa Android para monitorear **Temperatura** y **Humedad** del **ESP32-S3** y controlar el sistema de riego mediante dos modos de conexión independientes: **Wi-Fi (Backend FastAPI)** y **Bluetooth Low Energy (BLE)**.
+Repositorio unificado dentro de `/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA` con:
 
----
-
-## Qué hace este programa
-
-### 1. Interfaz y estado general (`MainActivity.kt`, `SensorViewModel.kt`)
-- Interfaz moderna en tema oscuro construida con **Jetpack Compose** y **Material 3** (`minSdk = 23`, `targetSdk = 35`).
-- Muestra un indicador de estado en tiempo real (`● En línea` / `○ Offline`) y mensajes descriptivos de conexión.
-- Permite alternar en cualquier momento entre **Wi-Fi (Backend)** y **Bluetooth (BLE)**.
-- Muestra tarjetas principales para **Temperatura (`°C`)** y **Humedad (`%`)**.
-
-### 2. Modo Wi-Fi — Backend FastAPI (`WifiSensorClient.kt`)
-- Se conecta por HTTP al backend configurado en la app (por defecto `http://192.168.0.86:8000`, editable desde la pantalla).
-- Consulta `GET /api/status` automáticamente cada **4 segundos** (y de forma manual con el botón **"Conectar / Actualizar Wi-Fi"**).
-- Lee y muestra desde el JSON del servidor:
-  - **Temperatura**, **Humedad** y **VPD** (`vpd_kpa` en `kPa`).
-  - **Estado de la bomba / relay** (`ACTIVA` o `APAGADA` según `irrigation_active`).
-  - **Estado de conexión MQTT** (`MQTT OK` / `MQTT offline`).
-  - **Ubicación** (`location.name`).
-  - **Última decisión IA** (`last_pipeline.orchestrator.reasoning`).
-- Permite controlar el riego manualmente enviando `POST /api/command` con JSON `{"command": "..."}`:
-  - Botón **Regar** → envía `"regar"`.
-  - Botón **Detener** → envía `"no_regar"`.
-  - Tras enviar el comando, refresca automáticamente el estado desde `/api/status` y muestra la confirmación en pantalla.
-
-### 3. Modo Bluetooth Low Energy — BLE directo (`BleSensorClient.kt`)
-- Funciona sin necesidad de Wi-Fi ni servidor backend, conectándose directamente al ESP32-S3.
-- Solicita en tiempo de ejecución los permisos BLE correspondientes según la versión de Android:
-  - **Android 12+ (API 31+)**: `BLUETOOTH_SCAN` y `BLUETOOTH_CONNECT`.
-  - **Android 11 o inferior**: `ACCESS_FINE_LOCATION`, `BLUETOOTH` y `BLUETOOTH_ADMIN`.
-- Escanea durante un máximo de 12 segundos buscando el dispositivo **`ESP32-Riego-IoT`**.
-- Se conecta por GATT (`TRANSPORT_LE`) al servicio estándar **Environmental Sensing** (`0x181A`) y lee cada **5 segundos** (encadenando temperatura y humedad):
-  - `0x2A6E` (**Temperatura**): entero de 16 bits con signo en little-endian dividido por `100.0` (`°C`).
-  - `0x2A6F` (**Humedad**): entero de 16 bits sin signo en little-endian dividido por `100.0` (`%`).
+1. **App Nativa Android (`app/`)**: Kotlin + Jetpack Compose con botón directo para alternar entre **Vista de Riego (Relé 5V 80mA)** y **Vista de Peso (Balanza 5 kg HX711)**, tanto por **Wi-Fi (Backend)** como por **Bluetooth Low Energy (BLE)**.
+2. **Firmwares MicroPython ESP32 con OTA (`esp32/`)**:
+   - `esp32/riego/main.py`: DHT22 + control seguro de **relé 5V / 80mA** (vía optoacoplador o NPN + flyback), MQTT TLS, BLE (`0x181A`) y OTA (HTTP + WebREPL).
+   - `esp32/balanza/main.py`: driver **HX711** autocontenido para kit **balanza hasta 5 kg**, tara y calibración persistente en flash (`scale_cal.json`), MQTT TLS, BLE (`0x181D`) y OTA (HTTP + WebREPL).
+3. **Web en Astro (`web/`)**: réplica visual de la app Android (Riego ↔ Peso por Wi-Fi o Web BLE) + **Centro de Actualizaciones OTA** para descargar los firmwares `main.py`, copiar/enviar URLs `ota:<url>` y subir archivos directo por WebREPL (`ws://<IP>:8266`).
 
 ---
 
-## Estructura del proyecto Android
+## Estructura del proyecto
 
-- `app/src/main/java/com/fadena/mobile/MainActivity.kt`: UI en Jetpack Compose, manejo de permisos BLE y controles de usuario.
-- `app/src/main/java/com/fadena/mobile/SensorViewModel.kt`: estado reactivo (`StateFlow<SensorUiState>`), ciclo de polling Wi-Fi y coordinación con BLE.
-- `app/src/main/java/com/fadena/mobile/WifiSensorClient.kt`: cliente HTTP (`HttpURLConnection`) para `GET /api/status` y `POST /api/command`.
-- `app/src/main/java/com/fadena/mobile/BleSensorClient.kt`: escáner y cliente GATT BLE para `ESP32-Riego-IoT`.
-- `app/src/main/AndroidManifest.xml`: permisos de red (`INTERNET`, `ACCESS_NETWORK_STATE`), permisos BLE y `usesCleartextTraffic="true"` para HTTP local.
+- `app/` — Aplicación Android (Kotlin + Jetpack Compose + BLE + HTTP).
+  - `app/src/main/java/com/fadena/mobile/MainActivity.kt`
+  - `app/src/main/java/com/fadena/mobile/SensorViewModel.kt`
+  - `app/src/main/java/com/fadena/mobile/WifiSensorClient.kt`
+  - `app/src/main/java/com/fadena/mobile/BleSensorClient.kt`
+- `esp32/` — Firmwares MicroPython con OTA y diagramas Wokwi.
+  - `esp32/.env.example`
+  - `esp32/README.md` (guía de cableado eléctrico para Relé 5V 80mA y Balanza 5 kg HX711)
+  - `esp32/riego/main.py` y `esp32/riego/diagram.json`
+  - `esp32/balanza/main.py` y `esp32/balanza/diagram.json`
+- `web/` — Aplicación web Astro.
+  - `web/scripts/sync-ota.mjs` (copia firmwares a `public/ota/` y genera `public/ota/manifest.json`)
+  - `web/src/pages/index.astro`
+  - `web/src/styles/app.css`
 
 ---
 
-## Cómo compilar e instalar la app Android
+## App Android (`app/`)
 
-1. Abre la carpeta `/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA` en **Android Studio** (Ladybug / Koala o superior).
-2. Espera a que Gradle sincronice las dependencias.
-3. Conecta tu teléfono Android por USB (con **Depuración USB** activa) y presiona **Run ▶** (o **Build > Build APK(s)**).
+- **Botón principal de cambio de vista**: alterna entre **Vista de Riego** y **Vista de Peso (Balanza 5 kg)**.
+- **Vista de Riego**:
+  - **Wi-Fi**: consulta `GET /api/status` cada 4 s y envía `POST /api/command` (`regar`, `no_regar`).
+  - **BLE**: escanea `ESP32-Riego-IoT`, lee `0x181A` (`0x2A6E` Temp, `0x2A6F` Hum) y lee/escribe `a0010002-fada-4e41-8000-00805f9b34fb` para activar/detener el relé.
+- **Vista de Peso (Balanza 5 kg HX711)**:
+  - **Wi-Fi**: consulta `GET /api/scale/status` cada 2 s (con fallback a `scale` en `/api/status`) y envía `POST /api/scale/command` (`tare`, `cal:<gramos>`).
+  - **BLE**: escanea `ESP32-Balanza-IoT`, lee `0x181D` / `0x2A9D` (`<iB` décimas de gramo + flags de estabilidad/sobrecarga) y escribe comandos UTF-8 en `a0010001-fada-4e41-8000-00805f9b34fb`.
+
+### Compilar APK Debug
+```bash
+JAVA_HOME=/home/dracero/.local/jdk-17 /home/dracero/.local/gradle/bin/gradle assembleDebug
+```
+El APK queda en `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## Cómo se actualizó el ESP32-S3 usando WebREPL (OTA por Wi-Fi)
-
-El firmware MicroPython del ESP32-S3 y el cliente local de WebREPL están en el proyecto hermano [`../EPS32-First`](../EPS32-First).
-
-Una vez que el ESP32-S3 se conecta a la red Wi-Fi, habilita **MicroPython WebREPL** en el puerto **`8266`** usando la contraseña `WEBREPL_PASS` (de 4 a 9 caracteres) definida en el archivo `.env` guardado en la flash del microcontrolador. La PC y el ESP32-S3 deben estar en la misma red Wi-Fi.
-
-### Opción A: Desde la terminal con `webrepl_cli.py` (recomendada)
-
-Desde la carpeta `EPS32-First`, se envían los archivos directamente por Wi-Fi indicando la IP local del ESP32-S3 (por ejemplo `192.168.0.37`):
+## Web Astro + Centro OTA (`web/`)
 
 ```bash
-# Subir el código actualizado como /main.py en el ESP32-S3:
-python3 webrepl/webrepl_cli.py -p TU_WEBREPL_PASS esp32-temp.py 192.168.0.37:/main.py
-
-# (Opcional) Subir un .env actualizado:
-python3 webrepl/webrepl_cli.py -p TU_WEBREPL_PASS .env 192.168.0.37:/.env
+cd web
+npm install
+npm run dev      # Inicia Web Astro (:4321) + API/Puente MQTT Wi-Fi (:8000)
+npm run build    # Genera web/dist/ listo para producción con /ota/manifest.json
 ```
 
-Después de subir el archivo, hay que reiniciar la placa para que ejecute el nuevo `main.py` (por ejemplo desde el botón **"Reiniciar ESP32"** de la app web en Astro o enviando `reset` al topic MQTT `fadena/riego/cmd`).
+Desde la pestaña **📡 Actualizaciones OTA** de la web Astro puedes:
+1. **Descargar** `esp32-riego-main.py` o `esp32-balanza-main.py` o inspeccionar el código fuente.
+2. **Copiar la URL OTA HTTP** (`/ota/riego/main.py` o `/ota/balanza/main.py`) o enviarla como comando `ota:<url>` al backend.
+3. **Subir directo por WebREPL** (`ws://<IP-ESP32>:8266`) ingresando la IP local del ESP32 y tu `WEBREPL_PASS`.
 
-### Opción B: Desde el navegador con `webrepl/webrepl.html`
+---
 
-1. Abrí el cliente local `webrepl/webrepl.html` en el navegador (no uses `https://micropython.org/webrepl/` porque los navegadores bloquean conexiones `ws://` dentro de páginas `https://`):
-   ```bash
-   xdg-open webrepl/webrepl.html
-   ```
-2. En el cuadro de texto superior izquierdo **dentro de la página** (no en la barra de direcciones del navegador), ingresá la dirección WebSocket del ESP32-S3:
-   ```text
-   ws://192.168.0.37:8266
-   ```
-3. Hacé clic en **Connect**, escribí tu `WEBREPL_PASS` cuando pida `Password:` y presioná **Enter**.
-4. Usá el panel derecho (**Send a file**) para subir `esp32-temp.py` (o `.env`) y luego ejecutá en la consola interactiva de WebREPL:
-   ```python
-   import machine; machine.reset()
-   ```
+## Cableado rápido ESP32 (`esp32/README.md`)
+
+- **Relé 5V / 80mA (Riego)**: usar módulo relé 5V optoacoplado (`IN -> GPIO 16` en **ESP32-S3**, `VCC -> 5V`, `GND -> GND`, `RELAY_ACTIVE_LOW=true`) o transistor NPN (`2N2222`/`BC337` + `1 kΩ` + diodo `1N4007`, `RELAY_ACTIVE_LOW=false`). **Nunca conectar la bobina directo al GPIO.**
+- **Kit Balanza 5 kg + HX711**: celda (`Rojo->E+`, `Negro->E-`, `Blanco->A-`, `Verde->A+`), HX711 (`VCC->3V3`, `GND->GND`, `DT->GPIO 4`, `SCK->GPIO 5`).

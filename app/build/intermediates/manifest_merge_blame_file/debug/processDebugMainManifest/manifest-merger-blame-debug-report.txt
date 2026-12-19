@@ -10,49 +10,49 @@
 10
 11    <!-- WiFi / Backend HTTP -->
 12    <uses-permission android:name="android.permission.INTERNET" />
-12-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:5:5-67
-12-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:5:22-64
+12-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:5:5-67
+12-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:5:22-64
 13    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-13-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:6:5-79
-13-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:6:22-76
+13-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:6:5-79
+13-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:6:22-76
 14
 15    <!-- Bluetooth LE (Android <= 11) -->
 16    <uses-permission
-16-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:9:5-11:38
+16-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:9:5-11:38
 17        android:name="android.permission.BLUETOOTH"
-17-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:10:9-52
+17-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:10:9-52
 18        android:maxSdkVersion="30" />
-18-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:11:9-35
+18-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:11:9-35
 19    <uses-permission
-19-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:12:5-14:38
+19-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:12:5-14:38
 20        android:name="android.permission.BLUETOOTH_ADMIN"
-20-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:13:9-58
+20-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:13:9-58
 21        android:maxSdkVersion="30" />
-21-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:14:9-35
+21-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:14:9-35
 22    <uses-permission
-22-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:15:5-17:38
+22-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:15:5-17:38
 23        android:name="android.permission.ACCESS_FINE_LOCATION"
-23-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:16:9-63
+23-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:16:9-63
 24        android:maxSdkVersion="30" />
-24-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:17:9-35
+24-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:17:9-35
 25
 26    <!-- Bluetooth LE (Android 12+) -->
 27    <uses-permission
-27-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:20:5-22:58
+27-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:20:5-22:58
 28        android:name="android.permission.BLUETOOTH_SCAN"
-28-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:21:9-57
+28-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:21:9-57
 29        android:usesPermissionFlags="neverForLocation" />
-29-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:22:9-55
+29-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:22:9-55
 30    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-30-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:23:5-76
-30-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:23:22-73
+30-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:23:5-76
+30-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:23:22-73
 31
 32    <uses-feature
-32-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:25:5-27:36
+32-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:25:5-27:36
 33        android:name="android.hardware.bluetooth_le"
-33-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:26:9-53
+33-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:26:9-53
 34        android:required="false" />
-34-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:27:9-33
+34-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:27:9-33
 35
 36    <permission
 36-->[androidx.core:core:1.15.0] /home/dracero/.gradle/caches/8.11.1/transforms/1a61afd81fb3678f6062741d553ee8dc/transformed/core-1.15.0/AndroidManifest.xml:22:5-24:47
@@ -66,36 +66,36 @@
 40-->[androidx.core:core:1.15.0] /home/dracero/.gradle/caches/8.11.1/transforms/1a61afd81fb3678f6062741d553ee8dc/transformed/core-1.15.0/AndroidManifest.xml:26:22-94
 41
 42    <application
-42-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:29:5-43:19
+42-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:29:5-43:19
 43        android:allowBackup="true"
-43-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:30:9-35
+43-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:30:9-35
 44        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
 44-->[androidx.core:core:1.15.0] /home/dracero/.gradle/caches/8.11.1/transforms/1a61afd81fb3678f6062741d553ee8dc/transformed/core-1.15.0/AndroidManifest.xml:28:18-86
 45        android:debuggable="true"
 46        android:extractNativeLibs="false"
 47        android:label="@string/app_name"
-47-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:31:9-41
+47-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:31:9-41
 48        android:supportsRtl="true"
-48-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:32:9-35
+48-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:32:9-35
 49        android:theme="@style/Theme.MobileFADENA"
-49-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:33:9-50
+49-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:33:9-50
 50        android:usesCleartextTraffic="true" >
-50-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:34:9-44
+50-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:34:9-44
 51        <activity
-51-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:35:9-42:20
+51-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:35:9-42:20
 52            android:name="com.fadena.mobile.MainActivity"
-52-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:36:13-41
+52-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:36:13-41
 53            android:exported="true" >
-53-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:37:13-36
+53-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:37:13-36
 54            <intent-filter>
-54-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:38:13-41:29
+54-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:38:13-41:29
 55                <action android:name="android.intent.action.MAIN" />
-55-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:39:17-69
-55-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:39:25-66
+55-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:39:17-69
+55-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:39:25-66
 56
 57                <category android:name="android.intent.category.LAUNCHER" />
-57-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:40:17-77
-57-->/run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:40:27-74
+57-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:40:17-77
+57-->/run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/AndroidManifest.xml:40:27-74
 58            </intent-filter>
 59        </activity>
 60

@@ -38,10 +38,10 @@ com.fadena.mobile.app-core-ktx-1.15.0-36 /home/dracero/.gradle/caches/8.11.1/tra
 com.fadena.mobile.app-lifecycle-runtime-compose-release-37 /home/dracero/.gradle/caches/8.11.1/transforms/f29d745fae7bb08a4dc36e01a05202a2/transformed/lifecycle-runtime-compose-release/res
 com.fadena.mobile.app-material-icons-core-release-38 /home/dracero/.gradle/caches/8.11.1/transforms/f3035281e741476094795da54ff2ff03/transformed/material-icons-core-release/res
 com.fadena.mobile.app-foundation-layout-release-39 /home/dracero/.gradle/caches/8.11.1/transforms/f68c443b28d8bfd80a8f58d67888b1dd/transformed/foundation-layout-release/res
-com.fadena.mobile.app-pngs-40 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/build/generated/res/pngs/debug
-com.fadena.mobile.app-resValues-41 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/build/generated/res/resValues/debug
-com.fadena.mobile.app-packageDebugResources-42 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
-com.fadena.mobile.app-packageDebugResources-43 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
-com.fadena.mobile.app-debug-44 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/build/intermediates/merged_res/debug/mergeDebugResources
-com.fadena.mobile.app-debug-45 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/debug/res
-com.fadena.mobile.app-main-46 /run/media/dracero/DiscoMecanico1/AIProjects/Mobile_FADENA/app/src/main/res
+com.fadena.mobile.app-pngs-40 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/build/generated/res/pngs/debug
+com.fadena.mobile.app-resValues-41 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/build/generated/res/resValues/debug
+com.fadena.mobile.app-packageDebugResources-42 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+com.fadena.mobile.app-packageDebugResources-43 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+com.fadena.mobile.app-debug-44 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/build/intermediates/merged_res/debug/mergeDebugResources
+com.fadena.mobile.app-debug-45 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/debug/res
+com.fadena.mobile.app-main-46 /run/media/dracero/DiscoMecanico/AIProjects/Mobile_FADENA/app/src/main/res

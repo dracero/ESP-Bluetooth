@@ -18,7 +18,7 @@ const targets = [
     destRelPath: 'riego/main.py',
     urlPath: '/ota/riego/main.py',
     downloadName: 'esp32-riego-main.py',
-    hardware: 'ESP32 + DHT22 (GPIO 15) + Relé 5V 80mA (GPIO 26 optoacoplado/NPN)',
+    hardware: 'ESP32-S3 / ESP32 + DHT22 (GPIO 15) + Relé 5V 80mA (GPIO 16 optoacoplado/NPN)',
     description:
       'Monitorea temperatura y humedad, controla de forma segura un relé 5V/80mA con apagado automático y soporta BLE (0x181A), MQTT TLS y OTA.',
     mqttTopicCmd: 'fadena/riego/cmd',
@@ -32,7 +32,7 @@ const targets = [
     destRelPath: 'balanza/main.py',
     urlPath: '/ota/balanza/main.py',
     downloadName: 'esp32-balanza-main.py',
-    hardware: 'ESP32 + Kit Balanza 5 kg + ADC HX711 24-bit (DT=GPIO 18, SCK=GPIO 19)',
+    hardware: 'ESP32-S3 / ESP32 + Kit Balanza 5 kg + ADC HX711 24-bit (DT=GPIO 4, SCK=GPIO 5)',
     description:
       'Firmware MicroPython autocontenido con driver HX711, tara/calibración persistente en flash, detección de estabilidad y sobrecarga, BLE (0x181D), MQTT TLS y OTA.',
     mqttTopicCmd: 'fadena/balanza/cmd',

@@ -1,0 +1,7 @@
+web/node_modules/
+web/dist/
+web/.astro/
+web/public/ota/
+esp32/**/__pycache__/
+esp32/.env
+esp32/**/.env
