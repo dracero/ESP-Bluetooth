@@ -4,11 +4,13 @@ Esta carpeta contiene los dos firmwares MicroPython autocontenidos con **actuali
 
 ---
 
-## 1. Firmware de Riego (`esp32/riego/main.py`)
+## 1. Firmware de Riego (`esp32/riego/main.py` · `v2.0.3`)
 
-Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`) y controla un **relé de 5V y 80mA** (`GPIO 16`, compatible con **ESP32-S3** y configurable por `.env`) para activar la bomba o electroválvula de riego.
+Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`) y controla un **relé de 5V y 80mA** (`GPIO 16`, compatible con **ESP32-S3 N16R8** y configurable por `.env`) para activar la bomba o electroválvula de riego.
 
 > **Nota ESP32-S3**: en ESP32-S3 `GPIO 26`–`37` están reservados para Flash/PSRAM interna y `GPIO 19`/`20` se usan para USB nativo. Los pines por defecto elegidos (`15`, `16`, `4`, `5`) están libres en headers de ESP32-S3 y también en ESP32 clásico.
+>
+> **Nota de alimentación `5Vin` en ESP32-S3 N16R8**: la pata `5Vin` es solo entrada (lleva un diodo de protección que bloquea la salida de `5V` del USB). Para alimentar el relé de 5V, usar una fuente externa de `5V` (p. ej. cargador USB de `5V`: rojo `+5V` a `5Vin` y a `VCC` del relé, negro `GND` a `GND` del ESP32-S3 y del relé; no conectar el USB de la PC al mismo tiempo).
 
 ### Advertencia eléctrica para Relé 5V / 80mA
 
@@ -17,17 +19,20 @@ Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`) y controla un **rel
 
 Usa cualquiera de estas dos etapas de potencia:
 
-#### Opción A: Módulo Relé 5V con optoacoplador (recomendado)
-| Pin Módulo Relé | Conexión ESP32 / Fuente |
+#### Opción A: Módulo Relé 5V `JQC3F-05VDC-C` (`VCC | GND | IN`, recomendado)
+Orden real de pines en el módulo: `VCC` (junto al LED verde) · `GND` (al medio) · `IN` (junto al LED rojo).
+
+| Pin Módulo Relé | Conexión ESP32-S3 / Fuente 5V |
 |---|---|
-| `VCC` / `JD-VCC` | Fuente **5V** (o pin `VIN`/`5V` si la fuente USB/externa entrega corriente suficiente) |
-| `GND` | `GND` común con ESP32 |
+| `VCC` | Fuente **+5V** (junto con `5Vin` si alimentás sin USB) |
+| `GND` | `GND` común con ESP32-S3 |
 | `IN` | `GPIO 16` (`RELAY_PIN=16`) |
 
-Configuración en `.env`:
+Configuración por defecto en `v2.0.3` (corta la corriente de base del transistor PNP 5V usando alta impedancia `Pin.IN` al apagar, evitando que `5V - 3.3V = 1.7V` lo deje siempre encendido):
 ```env
 RELAY_PIN=16
 RELAY_ACTIVE_LOW=true
+RELAY_OPEN_DRAIN=true
 ```
 
 #### Opción B: Relé suelto 5V 80mA con transistor NPN + diodo flyback
@@ -46,8 +51,9 @@ RELAY_ACTIVE_LOW=false
 
 ### Características BLE y MQTT (`riego`)
 - **BLE**: `ESP32-Riego-IoT`, Servicio `0x181A` (`0x2A6E` Temp, `0x2A6F` Humedad, `a0010002-fada-4e41-8000-00805f9b34fb` lectura/escritura de relé).
-- **MQTT**: publica en `fadena/riego/estado`, escucha comandos en `fadena/riego/cmd`: `regar`, `no_regar`, `relay:on`, `relay:off`, `reset`, `ota:<url>`.
-- **Seguridad**: al arrancar inicializa `GPIO 16` en estado apagado seguro y apaga automáticamente tras `RELAY_MAX_ON_SEC` segundos (1800s por defecto).
+- **MQTT**: publica en `fadena/riego/estado`, escucha comandos en `fadena/riego/cmd`: `regar`, `no_regar`, `relay:on`, `relay:off`, `relay:high`, `relay:low`, `relay:od`, `relay:pp`, `relay:pin:<n>`, `relay:test`, `reset`, `ota:<url>`.
+- **Persistencia**: `relay:high`, `relay:low`, `relay:od`, `relay:pp` y `relay:pin:<n>` se guardan en `relay_cfg.json`.
+- **Seguridad**: al arrancar inicializa `GPIO 16` en estado apagado seguro (`Pin.IN` alta impedancia cuando `RELAY_ACTIVE_LOW=true` y `RELAY_OPEN_DRAIN=true`) y apaga automáticamente tras `RELAY_MAX_ON_SEC` segundos (1800s por defecto).
 
 ---
 

@@ -17,7 +17,7 @@ from machine import Pin
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "riego"
-FIRMWARE_VERSION = "2.0.2"
+FIRMWARE_VERSION = "2.0.3"
 RELAY_CFG_FILE = "relay_cfg.json"
 
 RELAY_CMD_UUID_STR = "a0010002-fada-4e41-8000-00805f9b34fb"
@@ -65,7 +65,8 @@ TOPIC_PUB = _dev_env.get("TOPIC_PUB", "fadena/riego/estado").encode("utf-8")
 DHT_PIN = int(_dev_env.get("DHT_PIN", "15"))
 RELAY_PIN = int(_dev_env.get("RELAY_PIN", "16"))
 STATUS_LED_PIN = int(_dev_env.get("STATUS_LED_PIN", "2"))
-RELAY_ACTIVE_LOW = _parse_bool(_dev_env.get("RELAY_ACTIVE_LOW", "false"), False)
+RELAY_ACTIVE_LOW = _parse_bool(_dev_env.get("RELAY_ACTIVE_LOW", "true"), True)
+RELAY_OPEN_DRAIN = _parse_bool(_dev_env.get("RELAY_OPEN_DRAIN", "true"), True)
 RELAY_MAX_ON_SEC = int(_dev_env.get("RELAY_MAX_ON_SEC", "1800"))
 PUBLISH_INTERVAL_SEC = int(_dev_env.get("PUBLISH_INTERVAL_SEC", "10"))
 BLE_NAME = _dev_env.get("BLE_NAME", "ESP32-Riego-IoT")
@@ -74,7 +75,7 @@ BLE_NAME = _dev_env.get("BLE_NAME", "ESP32-Riego-IoT")
 # SAFE RELAY & LED SETUP (Initialize OFF immediately to prevent boot glitch)
 # ============================================================================
 def _load_relay_cfg():
-    global RELAY_PIN, RELAY_ACTIVE_LOW
+    global RELAY_PIN, RELAY_ACTIVE_LOW, RELAY_OPEN_DRAIN
     try:
         with open(RELAY_CFG_FILE, "r") as f:
             cfg = ujson.loads(f.read())
@@ -82,7 +83,12 @@ def _load_relay_cfg():
             RELAY_PIN = int(cfg["relay_pin"])
         if "relay_active_low" in cfg:
             RELAY_ACTIVE_LOW = bool(cfg["relay_active_low"])
-        print(f"Loaded relay cfg: pin={RELAY_PIN}, active_low={RELAY_ACTIVE_LOW}")
+        if "relay_open_drain" in cfg:
+            RELAY_OPEN_DRAIN = bool(cfg["relay_open_drain"])
+        print(
+            f"Loaded relay cfg: pin={RELAY_PIN}, "
+            f"active_low={RELAY_ACTIVE_LOW}, open_drain={RELAY_OPEN_DRAIN}"
+        )
     except Exception:
         pass
 
@@ -93,6 +99,7 @@ def _save_relay_cfg():
             f.write(ujson.dumps({
                 "relay_pin": RELAY_PIN,
                 "relay_active_low": RELAY_ACTIVE_LOW,
+                "relay_open_drain": RELAY_OPEN_DRAIN,
             }))
     except Exception as e:
         print(f"Relay cfg save error: {e}")
@@ -103,7 +110,27 @@ _load_relay_cfg()
 _relay_on_level = 0 if RELAY_ACTIVE_LOW else 1
 _relay_off_level = 1 if RELAY_ACTIVE_LOW else 0
 
-relay = Pin(RELAY_PIN, Pin.OUT, value=_relay_off_level)
+relay = None
+
+
+def _drive_relay_hw(active):
+    """Drive relay pin safely.
+
+    For 5V PNP/Active-LOW relay modules controlled by a 3.3V ESP32-S3, driving
+    HIGH (3.3V) can still leave the PNP turned ON (5V - 3.3V = 1.7V > Vbe).
+    Using high-impedance Pin.IN (no pull) cuts base current completely when OFF.
+    """
+    global relay
+    if RELAY_ACTIVE_LOW and RELAY_OPEN_DRAIN:
+        if active:
+            relay = Pin(RELAY_PIN, Pin.OUT, value=0)
+        else:
+            relay = Pin(RELAY_PIN, Pin.IN, None)
+    else:
+        relay = Pin(RELAY_PIN, Pin.OUT, value=_relay_on_level if active else _relay_off_level)
+
+
+_drive_relay_hw(False)
 status_led = Pin(STATUS_LED_PIN, Pin.OUT, value=0)
 
 irrigation_active = False
@@ -139,14 +166,15 @@ def set_relay(active):
     """Safely switch the 5V/80mA relay driver output and sync LED + BLE state."""
     global irrigation_active, relay_started_at
     active = bool(active)
-    relay.value(_relay_on_level if active else _relay_off_level)
+    _drive_relay_hw(active)
     if STATUS_LED_PIN != RELAY_PIN:
         status_led.value(1 if active else 0)
     irrigation_active = active
     relay_started_at = time.time() if active else 0
     update_ble_relay_state(active)
     state_label = "ACTIVE (ON)" if active else "OFF"
-    print(f"RELAY GPIO {RELAY_PIN} -> {state_label}")
+    mode_label = "OD/Hi-Z" if (RELAY_ACTIVE_LOW and RELAY_OPEN_DRAIN) else "PP"
+    print(f"RELAY GPIO {RELAY_PIN} [{mode_label}] -> {state_label}")
 
 
 def start_webrepl():
@@ -292,31 +320,39 @@ def _apply_relay_polarity(active_low):
     print(f"Relay polarity updated: active_low={RELAY_ACTIVE_LOW}")
 
 
+def _apply_relay_open_drain(enabled):
+    global RELAY_OPEN_DRAIN
+    RELAY_OPEN_DRAIN = bool(enabled)
+    _save_relay_cfg()
+    set_relay(irrigation_active)
+    print(f"Relay open_drain/Hi-Z updated: {RELAY_OPEN_DRAIN}")
+
+
 def _apply_relay_pin(new_pin):
-    global RELAY_PIN, relay
+    global RELAY_PIN
     new_pin = int(new_pin)
     if new_pin < 0 or new_pin > 48:
         print(f"Invalid relay pin: {new_pin}")
         return
     try:
-        relay.value(_relay_off_level)
+        _drive_relay_hw(False)
     except Exception:
         pass
     RELAY_PIN = new_pin
-    relay = Pin(RELAY_PIN, Pin.OUT, value=_relay_on_level if irrigation_active else _relay_off_level)
+    _drive_relay_hw(irrigation_active)
     _save_relay_cfg()
     print(f"Relay pin updated: GPIO {RELAY_PIN}")
 
 
 def _run_relay_test():
-    """Toggle the relay pin HIGH -> LOW -> HIGH (2s each) regardless of polarity."""
+    """Toggle the relay ON -> OFF -> ON (2s each) using configured drive mode."""
     prev_active = irrigation_active
-    print(f"RELAY TEST START on GPIO {RELAY_PIN} (1 -> 0 -> 1, 2s each)")
-    for level in (1, 0, 1):
-        relay.value(level)
+    print(f"RELAY TEST START on GPIO {RELAY_PIN} (ON -> OFF -> ON, 2s each)")
+    for state in (True, False, True):
+        _drive_relay_hw(state)
         if STATUS_LED_PIN != RELAY_PIN:
-            status_led.value(level)
-        print(f"RELAY TEST GPIO {RELAY_PIN} = {level}")
+            status_led.value(1 if state else 0)
+        print(f"RELAY TEST GPIO {RELAY_PIN} active={state}")
         time.sleep(2)
     set_relay(prev_active)
     print("RELAY TEST DONE")
@@ -347,6 +383,14 @@ def _handle_command_text(cmd_text):
         return True
     elif lower == "relay:low":
         _apply_relay_polarity(True)
+        _force_publish_flag = True
+        return True
+    elif lower == "relay:od":
+        _apply_relay_open_drain(True)
+        _force_publish_flag = True
+        return True
+    elif lower == "relay:pp":
+        _apply_relay_open_drain(False)
         _force_publish_flag = True
         return True
     elif lower.startswith("relay:pin:"):
@@ -462,8 +506,8 @@ def main():
     print(f"Broker        : {MQTT_BROKER}:{MQTT_PORT}")
     print(f"Publishing to : {TOPIC_PUB}")
     print(f"Listening on  : {TOPIC_SUB}")
-    print(f"Relay GPIO    : {RELAY_PIN} (active_low={RELAY_ACTIVE_LOW})")
-    print("Commands: 'regar', 'no_regar', 'relay:high', 'relay:low', 'relay:pin:<n>', 'relay:test', 'reset', 'ota:<url>'")
+    print(f"Relay GPIO    : {RELAY_PIN} (active_low={RELAY_ACTIVE_LOW}, open_drain={RELAY_OPEN_DRAIN})")
+    print("Commands: 'regar', 'no_regar', 'relay:high', 'relay:low', 'relay:od', 'relay:pp', 'relay:pin:<n>', 'relay:test', 'reset', 'ota:<url>'")
     print("=" * 50 + "\n")
 
     last_publish = 0
@@ -531,6 +575,7 @@ def main():
                         "irrigation_active": irrigation_active,
                         "relay_pin": RELAY_PIN,
                         "relay_active_low": RELAY_ACTIVE_LOW,
+                        "relay_open_drain": RELAY_OPEN_DRAIN,
                         "firmware_type": FIRMWARE_TYPE,
                         "firmware_version": FIRMWARE_VERSION,
                     })
