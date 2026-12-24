@@ -18,9 +18,9 @@ const targets = [
     destRelPath: 'riego/main.py',
     urlPath: '/ota/riego/main.py',
     downloadName: 'esp32-riego-main.py',
-    hardware: 'ESP32-S3 / ESP32 + DHT22 (GPIO 15) + Relé 5V 80mA (GPIO 16 optoacoplado/NPN)',
+    hardware: 'ESP32 / ESP32-S3 + DHT22 + BMP180/BMP280/BME280 (Presión/Altitud) + Relé 5V (GPIO 16)',
     description:
-      'Monitorea temperatura y humedad, controla de forma segura un relé 5V/80mA con apagado automático y soporta BLE (0x181A), MQTT TLS y OTA.',
+      'Monitorea temperatura, humedad, presión (hPa) y altitud (m) con autodetección I2C (BMP180/BMP280/BME280) + DHT22, controla un relé 5V/80mA y soporta BLE (0x181A), MQTT TLS y OTA.',
     mqttTopicCmd: 'fadena/riego/cmd',
     mqttTopicState: 'fadena/riego/estado',
     bleName: 'ESP32-Riego-IoT',

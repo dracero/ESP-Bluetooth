@@ -26,6 +26,9 @@ data class WifiStatusResult(
     val ok: Boolean,
     val temperature: Double? = null,
     val humidity: Double? = null,
+    val pressureHpa: Double? = null,
+    val altitudeM: Double? = null,
+    val baroSensor: String? = null,
     val vpdKpa: Double? = null,
     val irrigationActive: Boolean = false,
     val locationName: String = "--",
@@ -86,6 +89,13 @@ object WifiSensorClient {
 
             val temp = if (sensor != null && !sensor.isNull("temperature")) sensor.optDouble("temperature") else null
             val hum = if (sensor != null && !sensor.isNull("humidity")) sensor.optDouble("humidity") else null
+            val pressure = if (sensor != null && !sensor.isNull("pressure_hpa")) sensor.optDouble("pressure_hpa") else null
+            val altitude = if (sensor != null && !sensor.isNull("altitude_m")) sensor.optDouble("altitude_m") else null
+            val baroSensor = if (sensor != null && !sensor.isNull("baro_sensor")) {
+                sensor.optString("baro_sensor", "").ifBlank { null }
+            } else {
+                null
+            }
             val vpd = if (sensor != null && !sensor.isNull("vpd_kpa")) sensor.optDouble("vpd_kpa") else null
             val active = sensor?.optBoolean("irrigation_active", false) ?: false
             val locName = loc?.optString("name", "--") ?: "--"
@@ -100,6 +110,9 @@ object WifiSensorClient {
                 ok = true,
                 temperature = temp,
                 humidity = hum,
+                pressureHpa = pressure,
+                altitudeM = altitude,
+                baroSensor = baroSensor,
                 vpdKpa = vpd,
                 irrigationActive = active,
                 locationName = locName,

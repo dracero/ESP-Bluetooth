@@ -82,6 +82,18 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
         <article class="card">
           <div class="info-list">
             <div class="info-row">
+              <span>Presión atmosférica</span>
+              <strong id="r-pressure">-- hPa</strong>
+            </div>
+            <div class="info-row">
+              <span>Altitud estimada</span>
+              <strong id="r-altitude">-- m</strong>
+            </div>
+            <div class="info-row">
+              <span>Sensor barométrico</span>
+              <strong id="r-baro-sensor">--</strong>
+            </div>
+            <div class="info-row">
               <span>Relé 5V 80mA / Bomba</span>
               <strong id="r-relay">--</strong>
             </div>
@@ -284,6 +296,8 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
           service: 0x181a,
           tempChar: 0x2a6e,
           humChar: 0x2a6f,
+          pressChar: 0x2a6d,
+          elevChar: 0x2a6c,
           cmdChar: 'a0010002-fada-4e41-8000-00805f9b34fb',
         },
         balanza: {
@@ -376,6 +390,13 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
         if (!s) return;
         if (s.temperature != null) el('r-temp').textContent = `${Number(s.temperature).toFixed(1)}°C`;
         if (s.humidity != null) el('r-hum').textContent = `${Number(s.humidity).toFixed(1)}%`;
+        if (s.pressure_hpa != null) {
+          el('r-pressure').textContent = `${Number(s.pressure_hpa).toFixed(1)} hPa`;
+        }
+        if (s.altitude_m != null) {
+          el('r-altitude').textContent = `${Number(s.altitude_m).toFixed(1)} m`;
+        }
+        if (s.baro_sensor) el('r-baro-sensor').textContent = s.baro_sensor;
         el('r-relay').textContent = s.irrigation_active ? 'ACTIVA (ON)' : 'APAGADA (OFF)';
         el('r-vpd').textContent = s.vpd_kpa != null ? `${s.vpd_kpa} kPa` : '-- kPa';
         el('r-time').textContent = fmtTime(s.last_update);
@@ -589,7 +610,15 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
           if (viewKey === 'riego') {
             const tempChar = await svc.getCharacteristic(cfg.tempChar);
             const humChar = await svc.getCharacteristic(cfg.humChar);
+            let pressChar = null;
+            let elevChar = null;
             let relayChar = null;
+            try {
+              pressChar = await svc.getCharacteristic(cfg.pressChar);
+            } catch {}
+            try {
+              elevChar = await svc.getCharacteristic(cfg.elevChar);
+            } catch {}
             try {
               relayChar = await svc.getCharacteristic(cfg.cmdChar);
             } catch {}
@@ -598,7 +627,25 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
             const readRiego = async () => {
               const tv = await tempChar.readValue();
               const hv = await humChar.readValue();
+              let pressureHpa = null;
+              let altitudeM = null;
               let active = false;
+              if (pressChar) {
+                try {
+                  const pv = await pressChar.readValue();
+                  if (pv.byteLength >= 4) pressureHpa = pv.getUint32(0, true) / 1000;
+                } catch {}
+              }
+              if (elevChar) {
+                try {
+                  const ev = await elevChar.readValue();
+                  if (ev.byteLength >= 3) {
+                    let raw = ev.getUint8(0) | (ev.getUint8(1) << 8) | (ev.getUint8(2) << 16);
+                    if (raw & 0x800000) raw -= 0x1000000;
+                    altitudeM = raw / 100;
+                  }
+                } catch {}
+              }
               if (relayChar) {
                 try {
                   const rv = await relayChar.readValue();
@@ -608,6 +655,8 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
               applyRiegoData({
                 temperature: tv.getInt16(0, true) / 100,
                 humidity: hv.getUint16(0, true) / 100,
+                pressure_hpa: pressureHpa,
+                altitude_m: altitudeM,
                 irrigation_active: active,
                 last_update: Date.now() / 1000,
               });

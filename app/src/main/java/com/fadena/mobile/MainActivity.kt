@@ -258,6 +258,24 @@ private fun RiegoViewSection(state: SensorUiState, vm: SensorViewModel) {
         )
     }
 
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        MetricCard(
+            label = "PRESIÓN",
+            value = state.pressureHpa?.let { String.format("%.1f hPa", it) } ?: "--.- hPa",
+            accent = AmberAccent,
+            modifier = Modifier.weight(1f)
+        )
+        MetricCard(
+            label = "ALTITUD",
+            value = state.altitudeM?.let { String.format("%.1f m", it) } ?: "--.- m",
+            accent = EmeraldAccent,
+            modifier = Modifier.weight(1f)
+        )
+    }
+
     Surface(
         color = CardDark,
         shape = RoundedCornerShape(16.dp),
@@ -268,6 +286,9 @@ private fun RiegoViewSection(state: SensorUiState, vm: SensorViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             InfoRow("Relé 5V 80mA / Bomba", if (state.irrigationActive) "ACTIVA" else "APAGADA")
+            if (!state.baroSensor.isNullOrBlank()) {
+                InfoRow("Sensor barométrico", state.baroSensor)
+            }
             if (state.mode == ConnectionMode.WIFI) {
                 InfoRow("VPD", state.vpdKpa?.let { "$it kPa" } ?: "-- kPa")
                 InfoRow("Ubicación", state.locationName)

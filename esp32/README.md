@@ -4,9 +4,21 @@ Esta carpeta contiene los dos firmwares MicroPython autocontenidos con **actuali
 
 ---
 
-## 1. Firmware de Riego (`esp32/riego/main.py` · `v2.0.3`)
+## 1. Firmware de Riego (`esp32/riego/main.py` · `v2.1.0`)
 
-Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`) y controla un **relé de 5V y 80mA** (`GPIO 16`, compatible con **ESP32-S3 N16R8** y configurable por `.env`) para activar la bomba o electroválvula de riego.
+Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`), autodetección de **sensor barométrico I2C (BMP180 / BMP280 / BME280)** para temperatura, presión (`hPa`) y altitud (`m`), y controla un **relé de 5V y 80mA** (`GPIO 16`, compatible con **ESP32-S3 N16R8** y ESP32 clásico).
+
+### Conexión del sensor barométrico I2C de 5 patas (`BMP180` GY-68 / variantes)
+
+| Pata del sensor (5 pines) | Conexión en ESP32 clásico | Conexión en ESP32-S3 |
+|---|---|---|
+| `VIN` / `VCC` | `3V3` *(o `5V` solo si tiene regulador `VIN`)* | `3V3` |
+| `3.3V` *(si trae 2 positivos)* | **Dejar sin conectar** (usar `3.3V` en lugar de `VIN` solo si se alimenta directo a 3.3V) | **Dejar sin conectar** |
+| `GND` | `GND` | `GND` |
+| `SCL` | `GPIO 22` (`I2C_SCL_PIN=22`) | `GPIO 9` (`I2C_SCL_PIN=9`) |
+| `SDA` | `GPIO 21` (`I2C_SDA_PIN=21`) | `GPIO 8` (`I2C_SDA_PIN=8`) |
+
+*(Si tu módulo de 5/6 patas fuera `BMP280`/`BME280` con `CSB` y `SDO`: conectar `VCC→3V3`, `GND→GND`, `SCL`, `SDA`, y `CSB→3V3` para modo I2C; `SDO` puede quedar libre o a `GND` para `0x76` / `3V3` para `0x77`.)*
 
 > **Nota ESP32-S3**: en ESP32-S3 `GPIO 26`–`37` están reservados para Flash/PSRAM interna y `GPIO 19`/`20` se usan para USB nativo. Los pines por defecto elegidos (`15`, `16`, `4`, `5`) están libres en headers de ESP32-S3 y también en ESP32 clásico.
 >

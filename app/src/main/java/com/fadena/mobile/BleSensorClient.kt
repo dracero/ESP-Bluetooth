@@ -17,6 +17,8 @@ enum class BleTarget { RIEGO, BALANZA }
 data class BleReading(
     val temperature: Double? = null,
     val humidity: Double? = null,
+    val pressureHpa: Double? = null,
+    val altitudeM: Double? = null,
     val irrigationActive: Boolean? = null,
     val weightGrams: Double? = null,
     val weightKg: Double? = null,
@@ -38,6 +40,8 @@ class BleSensorClient(
         val ENV_SERVICE_UUID: UUID = UUID.fromString("0000181a-0000-1000-8000-00805f9b34fb")
         val TEMP_CHAR_UUID: UUID = UUID.fromString("00002a6e-0000-1000-8000-00805f9b34fb")
         val HUM_CHAR_UUID: UUID = UUID.fromString("00002a6f-0000-1000-8000-00805f9b34fb")
+        val PRESSURE_CHAR_UUID: UUID = UUID.fromString("00002a6d-0000-1000-8000-00805f9b34fb")
+        val ELEVATION_CHAR_UUID: UUID = UUID.fromString("00002a6c-0000-1000-8000-00805f9b34fb")
         val RELAY_CMD_CHAR_UUID: UUID = UUID.fromString("a0010002-fada-4e41-8000-00805f9b34fb")
 
         val WEIGHT_SERVICE_UUID: UUID = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
@@ -54,14 +58,21 @@ class BleSensorClient(
     private var gatt: BluetoothGatt? = null
     private var tempChar: BluetoothGattCharacteristic? = null
     private var humChar: BluetoothGattCharacteristic? = null
+    private var pressChar: BluetoothGattCharacteristic? = null
+    private var elevChar: BluetoothGattCharacteristic? = null
     private var relayCmdChar: BluetoothGattCharacteristic? = null
     private var weightChar: BluetoothGattCharacteristic? = null
     private var scaleCmdChar: BluetoothGattCharacteristic? = null
+
+    private val readQueue = ArrayDeque<BluetoothGattCharacteristic>()
+    private var refreshedOnce = false
 
     private var scanning = false
     private var isConnected = false
     private var currentTemp: Double? = null
     private var currentHum: Double? = null
+    private var currentPressure: Double? = null
+    private var currentAltitude: Double? = null
     private var currentIrrigationActive: Boolean? = null
     private var currentWeightG: Double? = null
     private var currentWeightKg: Double? = null
@@ -77,6 +88,8 @@ class BleSensorClient(
     private fun snapshot(connected: Boolean, statusText: String): BleReading = BleReading(
         temperature = currentTemp,
         humidity = currentHum,
+        pressureHpa = currentPressure,
+        altitudeM = currentAltitude,
         irrigationActive = currentIrrigationActive,
         weightGrams = currentWeightG,
         weightKg = currentWeightKg,
@@ -86,14 +99,37 @@ class BleSensorClient(
         statusText = statusText
     )
 
+    private fun refreshGattCache(g: BluetoothGatt): Boolean {
+        return try {
+            val method = g.javaClass.getMethod("refresh")
+            (method.invoke(g) as? Boolean) ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun readNextQueuedCharacteristic(g: BluetoothGatt) {
+        while (readQueue.isNotEmpty()) {
+            val next = readQueue.removeFirst()
+            val started = try {
+                g.readCharacteristic(next)
+            } catch (_: Exception) {
+                false
+            }
+            if (started) return
+        }
+    }
+
     private val pollRunnable = object : Runnable {
         override fun run() {
             val g = gatt ?: return
+            readQueue.clear()
             if (activeTarget == BleTarget.RIEGO) {
-                tempChar?.let { g.readCharacteristic(it) }
+                readQueue.addAll(listOfNotNull(tempChar, humChar, pressChar, elevChar, relayCmdChar))
             } else {
-                weightChar?.let { g.readCharacteristic(it) }
+                weightChar?.let { readQueue.add(it) }
             }
+            readNextQueuedCharacteristic(g)
             handler.postDelayed(this, pollIntervalMs())
         }
     }
@@ -120,12 +156,15 @@ class BleSensorClient(
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 isConnected = true
+                refreshedOnce = false
                 onUpdate(snapshot(true, "Conectado BLE · descubriendo..."))
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 isConnected = false
                 handler.removeCallbacks(pollRunnable)
+                readQueue.clear()
                 clearChars()
+                refreshGattCache(g)
                 try {
                     g.close()
                 } catch (_: Exception) {
@@ -151,7 +190,18 @@ class BleSensorClient(
                 }
                 tempChar = service.getCharacteristic(TEMP_CHAR_UUID)
                 humChar = service.getCharacteristic(HUM_CHAR_UUID)
+                pressChar = service.getCharacteristic(PRESSURE_CHAR_UUID)
+                elevChar = service.getCharacteristic(ELEVATION_CHAR_UUID)
                 relayCmdChar = service.getCharacteristic(RELAY_CMD_CHAR_UUID)
+
+                // Avoid stale Android GATT cache missing newly added 0x2A6D/0x2A6C chars
+                if (pressChar == null && !refreshedOnce) {
+                    refreshedOnce = true
+                    if (refreshGattCache(g)) {
+                        handler.postDelayed({ g.discoverServices() }, 400L)
+                        return
+                    }
+                }
                 onUpdate(snapshot(true, "BLE conectado ($expected)"))
             } else {
                 val service = g.getService(WEIGHT_SERVICE_UUID)
@@ -175,8 +225,9 @@ class BleSensorClient(
         ) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 @Suppress("DEPRECATION")
-                handleCharacteristicBytes(g, characteristic.uuid, characteristic.value)
+                handleCharacteristicBytes(characteristic.uuid, characteristic.value)
             }
+            readNextQueuedCharacteristic(g)
         }
 
         override fun onCharacteristicRead(
@@ -186,43 +237,63 @@ class BleSensorClient(
             status: Int
         ) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                handleCharacteristicBytes(g, characteristic.uuid, value)
+                handleCharacteristicBytes(characteristic.uuid, value)
             }
+            readNextQueuedCharacteristic(g)
         }
     }
 
-    private fun handleCharacteristicBytes(g: BluetoothGatt, uuid: UUID, bytes: ByteArray?) {
+    private fun handleCharacteristicBytes(uuid: UUID, bytes: ByteArray?) {
         if (bytes == null || bytes.isEmpty()) return
         val expected = targetDeviceName()
         when (uuid) {
             TEMP_CHAR_UUID -> {
-                if (bytes.size < 2) return
-                val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                currentTemp = bb.short.toDouble() / 100.0
-                onUpdate(snapshot(true, "BLE en vivo ($expected)"))
-                humChar?.let { g.readCharacteristic(it) }
+                if (bytes.size >= 2) {
+                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    currentTemp = bb.short.toDouble() / 100.0
+                    onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                }
             }
             HUM_CHAR_UUID -> {
-                if (bytes.size < 2) return
-                val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                currentHum = (bb.short.toInt() and 0xFFFF).toDouble() / 100.0
-                onUpdate(snapshot(true, "BLE en vivo ($expected)"))
-                relayCmdChar?.let { g.readCharacteristic(it) }
+                if (bytes.size >= 2) {
+                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    currentHum = (bb.short.toInt() and 0xFFFF).toDouble() / 100.0
+                    onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                }
+            }
+            PRESSURE_CHAR_UUID -> {
+                if (bytes.size >= 4) {
+                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    val tenthsPa = bb.int.toLong() and 0xFFFFFFFFL
+                    currentPressure = tenthsPa.toDouble() / 1000.0
+                    onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                }
+            }
+            ELEVATION_CHAR_UUID -> {
+                if (bytes.size >= 3) {
+                    var raw = (bytes[0].toInt() and 0xFF) or
+                        ((bytes[1].toInt() and 0xFF) shl 8) or
+                        ((bytes[2].toInt() and 0xFF) shl 16)
+                    if ((raw and 0x800000) != 0) raw -= 0x1000000
+                    currentAltitude = raw.toDouble() / 100.0
+                    onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                }
             }
             RELAY_CMD_CHAR_UUID -> {
                 currentIrrigationActive = bytes[0] != 0.toByte()
                 onUpdate(snapshot(true, "BLE en vivo ($expected)"))
             }
             WEIGHT_CHAR_UUID -> {
-                if (bytes.size < 5) return
-                val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                val tenthsG = bb.int
-                val flags = bb.get().toInt() and 0xFF
-                currentWeightG = tenthsG.toDouble() / 10.0
-                currentWeightKg = currentWeightG?.div(1000.0)
-                currentStable = (flags and 0x01) != 0
-                currentOverload = (flags and 0x02) != 0
-                onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                if (bytes.size >= 5) {
+                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    val tenthsG = bb.int
+                    val flags = bb.get().toInt() and 0xFF
+                    currentWeightG = tenthsG.toDouble() / 10.0
+                    currentWeightKg = currentWeightG?.div(1000.0)
+                    currentStable = (flags and 0x01) != 0
+                    currentOverload = (flags and 0x02) != 0
+                    onUpdate(snapshot(true, "BLE en vivo ($expected)"))
+                }
             }
         }
     }
@@ -289,6 +360,8 @@ class BleSensorClient(
     private fun clearChars() {
         tempChar = null
         humChar = null
+        pressChar = null
+        elevChar = null
         relayCmdChar = null
         weightChar = null
         scaleCmdChar = null
@@ -298,8 +371,10 @@ class BleSensorClient(
         stopScan()
         isConnected = false
         handler.removeCallbacks(pollRunnable)
+        readQueue.clear()
         try {
             gatt?.disconnect()
+            gatt?.let { refreshGattCache(it) }
             gatt?.close()
         } catch (_: Exception) {
         }

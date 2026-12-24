@@ -9,15 +9,16 @@ un relé 5V 80mA con transistor NPN (2N2222/BC337 + R 1k + 1N4007, RELAY_ACTIVE_
 import gc
 import os
 import ssl
+import struct
 import time
 import dht
 import network
 import ujson
-from machine import Pin
+from machine import I2C, Pin, SoftI2C
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "riego"
-FIRMWARE_VERSION = "2.0.3"
+FIRMWARE_VERSION = "2.1.0"
 RELAY_CFG_FILE = "relay_cfg.json"
 
 RELAY_CMD_UUID_STR = "a0010002-fada-4e41-8000-00805f9b34fb"
@@ -70,6 +71,240 @@ RELAY_OPEN_DRAIN = _parse_bool(_dev_env.get("RELAY_OPEN_DRAIN", "true"), True)
 RELAY_MAX_ON_SEC = int(_dev_env.get("RELAY_MAX_ON_SEC", "1800"))
 PUBLISH_INTERVAL_SEC = int(_dev_env.get("PUBLISH_INTERVAL_SEC", "10"))
 BLE_NAME = _dev_env.get("BLE_NAME", "ESP32-Riego-IoT")
+
+# I2C pins auto-selected per chip (ESP32-S3: SDA=8, SCL=9 | Classic ESP32: SDA=21, SCL=22)
+_is_s3 = "S3" in os.uname().machine.upper()
+I2C_SDA_PIN = int(_dev_env.get("I2C_SDA_PIN", "8" if _is_s3 else "21"))
+I2C_SCL_PIN = int(_dev_env.get("I2C_SCL_PIN", "9" if _is_s3 else "22"))
+SEA_LEVEL_HPA = float(_dev_env.get("SEA_LEVEL_HPA", "1013.25"))
+
+
+# ============================================================================
+# SELF-CONTAINED I2C BAROMETRIC SENSOR DRIVER (BMP180 / BMP280 / BME280)
+# ============================================================================
+class BaroSensor:
+    """Auto-detects BMP180 (0x55), BMP280 (0x58), or BME280 (0x60) on 0x76/0x77."""
+
+    def __init__(self, sda_pin, scl_pin, sea_level_hpa=1013.25):
+        self.sda_pin = sda_pin
+        self.scl_pin = scl_pin
+        self.sea_level_hpa = sea_level_hpa
+        try:
+            self.i2c = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=100000)
+        except Exception:
+            self.i2c = SoftI2C(scl=Pin(scl_pin), sda=Pin(sda_pin), freq=100000)
+        self.addr = None
+        self.chip = None
+        self._t_fine = 0
+        self._cal = None
+        self.init_sensor()
+
+    def _u8(self, reg):
+        return self.i2c.readfrom_mem(self.addr, reg, 1)[0]
+
+    def _u16_le(self, reg):
+        return struct.unpack("<H", self.i2c.readfrom_mem(self.addr, reg, 2))[0]
+
+    def _s16_le(self, reg):
+        return struct.unpack("<h", self.i2c.readfrom_mem(self.addr, reg, 2))[0]
+
+    def _u16_be(self, reg):
+        return struct.unpack(">H", self.i2c.readfrom_mem(self.addr, reg, 2))[0]
+
+    def _s16_be(self, reg):
+        return struct.unpack(">h", self.i2c.readfrom_mem(self.addr, reg, 2))[0]
+
+    def init_sensor(self):
+        self.addr = None
+        self.chip = None
+        self._cal = None
+        try:
+            devices = self.i2c.scan()
+        except Exception as e:
+            print(f"I2C scan error: {e}")
+            return False
+
+        if len(devices) > 16:
+            return False
+
+        for addr in (0x76, 0x77):
+            if addr not in devices:
+                continue
+            try:
+                chip_id = self.i2c.readfrom_mem(addr, 0xD0, 1)[0]
+            except OSError:
+                continue
+            self.addr = addr
+            if chip_id == 0x55:
+                self.chip = "BMP180"
+                self._load_bmp180_cal()
+                print(f"BaroSensor detected: BMP180 at 0x{addr:02X} (SDA={self.sda_pin}, SCL={self.scl_pin})")
+                return True
+            if chip_id in (0x58, 0x60):
+                self.chip = "BME280" if chip_id == 0x60 else "BMP280"
+                self._load_bmx280_cal(is_bme=(chip_id == 0x60))
+                if chip_id == 0x60:
+                    # ctrl_hum oversampling x1 (must be written before ctrl_meas)
+                    self.i2c.writeto_mem(addr, 0xF2, b"\x01")
+                # ctrl_meas: osrs_t=x1, osrs_p=x1, normal mode (0x27)
+                self.i2c.writeto_mem(addr, 0xF4, b"\x27")
+                # config: t_sb=1000ms (0xA0)
+                self.i2c.writeto_mem(addr, 0xF5, b"\xA0")
+                print(f"BaroSensor detected: {self.chip} at 0x{addr:02X} (SDA={self.sda_pin}, SCL={self.scl_pin})")
+                return True
+            self.addr = None
+        return False
+
+    def _load_bmp180_cal(self):
+        self._cal = {
+            "AC1": self._s16_be(0xAA),
+            "AC2": self._s16_be(0xAC),
+            "AC3": self._s16_be(0xAE),
+            "AC4": self._u16_be(0xB0),
+            "AC5": self._u16_be(0xB2),
+            "AC6": self._u16_be(0xB4),
+            "B1": self._s16_be(0xB6),
+            "B2": self._s16_be(0xB8),
+            "MB": self._s16_be(0xBA),
+            "MC": self._s16_be(0xBC),
+            "MD": self._s16_be(0xBE),
+        }
+
+    def _load_bmx280_cal(self, is_bme=False):
+        c = {
+            "T1": self._u16_le(0x88),
+            "T2": self._s16_le(0x8A),
+            "T3": self._s16_le(0x8C),
+            "P1": self._u16_le(0x8E),
+            "P2": self._s16_le(0x90),
+            "P3": self._s16_le(0x92),
+            "P4": self._s16_le(0x94),
+            "P5": self._s16_le(0x96),
+            "P6": self._s16_le(0x98),
+            "P7": self._s16_le(0x9A),
+            "P8": self._s16_le(0x9C),
+            "P9": self._s16_le(0x9E),
+        }
+        if is_bme:
+            c["H1"] = self._u8(0xA1)
+            c["H2"] = self._s16_le(0xE1)
+            c["H3"] = self._u8(0xE3)
+            e4 = self._u8(0xE4)
+            e5 = self._u8(0xE5)
+            e6 = self._u8(0xE6)
+            h4 = (e4 << 4) | (e5 & 0x0F)
+            if h4 & 0x800:
+                h4 -= 0x1000
+            h5 = (e6 << 4) | ((e5 >> 4) & 0x0F)
+            if h5 & 0x800:
+                h5 -= 0x1000
+            c["H4"] = h4
+            c["H5"] = h5
+            h6 = self._u8(0xE7)
+            c["H6"] = h6 - 256 if h6 > 127 else h6
+        self._cal = c
+
+    def _read_bmp180(self):
+        c = self._cal
+        oss = 3
+        self.i2c.writeto_mem(self.addr, 0xF4, b"\x2E")
+        time.sleep_ms(5)
+        ut = self._u16_be(0xF6)
+
+        self.i2c.writeto_mem(self.addr, 0xF4, bytes([0x34 + (oss << 6)]))
+        time.sleep_ms(26)
+        raw_p = self.i2c.readfrom_mem(self.addr, 0xF6, 3)
+        up = ((raw_p[0] << 16) | (raw_p[1] << 8) | raw_p[2]) >> (8 - oss)
+
+        x1 = ((ut - c["AC6"]) * c["AC5"]) >> 15
+        x2 = (c["MC"] << 11) // (x1 + c["MD"])
+        b5 = x1 + x2
+        temp_c = ((b5 + 8) >> 4) / 10.0
+
+        b6 = b5 - 4000
+        x1 = (c["B2"] * ((b6 * b6) >> 12)) >> 11
+        x2 = (c["AC2"] * b6) >> 11
+        x3 = x1 + x2
+        b3 = (((c["AC1"] * 4 + x3) << oss) + 2) >> 2
+        x1 = (c["AC3"] * b6) >> 13
+        x2 = (c["B1"] * ((b6 * b6) >> 12)) >> 16
+        x3 = ((x1 + x2) + 2) >> 2
+        b4 = (c["AC4"] * (x3 + 32768)) >> 15
+        b7 = (up - b3) * (50000 >> oss)
+        if b7 < 0x80000000:
+            p = (b7 * 2) // b4
+        else:
+            p = (b7 // b4) * 2
+        x1 = (p >> 8) * (p >> 8)
+        x1 = (x1 * 3038) >> 16
+        x2 = (-7357 * p) >> 16
+        p = p + ((x1 + x2 + 3791) >> 4)
+        pressure_hpa = p / 100.0
+        return round(temp_c, 2), round(pressure_hpa, 2), None
+
+    def _read_bmx280(self):
+        c = self._cal
+        is_bme = self.chip == "BME280"
+        data = self.i2c.readfrom_mem(self.addr, 0xF7, 8 if is_bme else 6)
+        adc_p = (data[0] << 12) | (data[1] << 4) | (data[2] >> 4)
+        adc_t = (data[3] << 12) | (data[4] << 4) | (data[5] >> 4)
+
+        var1 = (((adc_t >> 3) - (c["T1"] << 1)) * c["T2"]) >> 11
+        var2 = (((((adc_t >> 4) - c["T1"]) * ((adc_t >> 4) - c["T1"])) >> 12) * c["T3"]) >> 14
+        t_fine = var1 + var2
+        temp_c = ((t_fine * 5 + 128) >> 8) / 100.0
+
+        var1 = t_fine - 128000
+        var2 = var1 * var1 * c["P6"]
+        var2 = var2 + ((var1 * c["P5"]) << 17)
+        var2 = var2 + (c["P4"] << 35)
+        var1 = ((var1 * var1 * c["P3"]) >> 8) + ((var1 * c["P2"]) << 12)
+        var1 = (((1 << 47) + var1) * c["P1"]) >> 33
+        if var1 == 0:
+            pressure_hpa = 0.0
+        else:
+            p = 1048576 - adc_p
+            p = (((p << 31) - var2) * 3125) // var1
+            var1 = (c["P9"] * (p >> 13) * (p >> 13)) >> 25
+            var2 = (c["P8"] * p) >> 19
+            p = ((p + var1 + var2) >> 8) + (c["P7"] << 4)
+            pressure_hpa = (p / 256.0) / 100.0
+
+        hum = None
+        if is_bme:
+            adc_h = (data[6] << 8) | data[7]
+            h = t_fine - 76800
+            h = (((((adc_h << 14) - (c["H4"] << 20) - (c["H5"] * h)) + 16384) >> 15) * (
+                ((((((h * c["H6"]) >> 10) * (((h * c["H3"]) >> 11) + 32768)) >> 10) + 2097152) * c["H2"] + 8192) >> 14
+            ))
+            h = h - (((((h >> 15) * (h >> 15)) >> 7) * c["H1"]) >> 4)
+            if h < 0:
+                h = 0
+            elif h > 419430400:
+                h = 419430400
+            hum = round((h >> 12) / 1024.0, 2)
+
+        return round(temp_c, 2), round(pressure_hpa, 2), hum
+
+    def read(self):
+        if self.chip is None and not self.init_sensor():
+            return None, None, None, None
+        try:
+            if self.chip == "BMP180":
+                temp_c, pressure_hpa, hum = self._read_bmp180()
+            else:
+                temp_c, pressure_hpa, hum = self._read_bmx280()
+            alt_m = None
+            if pressure_hpa and pressure_hpa > 0:
+                alt_m = round(
+                    44330.0 * (1.0 - ((pressure_hpa / self.sea_level_hpa) ** 0.19029495)),
+                    2,
+                )
+            return temp_c, pressure_hpa, alt_m, hum
+        except Exception as e:
+            print(f"BaroSensor read error ({self.chip}): {e}")
+            self.chip = None
+            return None, None, None, None
 
 # ============================================================================
 # SAFE RELAY & LED SETUP (Initialize OFF immediately to prevent boot glitch)
@@ -139,6 +374,8 @@ relay_started_at = 0
 _ble = None
 _ble_temp_handle = None
 _ble_hum_handle = None
+_ble_press_handle = None
+_ble_elev_handle = None
 _ble_relay_handle = None
 _ble_conn_handle = None
 _ble_pending_cmds = []
@@ -192,8 +429,8 @@ def start_webrepl():
 
 
 def start_ble():
-    """Start BLE advertising + Environmental Sensing GATT service (0x181A + Relay)."""
-    global _ble, _ble_temp_handle, _ble_hum_handle, _ble_relay_handle, _ble_conn_handle
+    """Start BLE advertising + Environmental Sensing GATT service (0x181A + Baro + Relay)."""
+    global _ble, _ble_temp_handle, _ble_hum_handle, _ble_press_handle, _ble_elev_handle, _ble_relay_handle, _ble_conn_handle
     try:
         import ubluetooth
         _ble = ubluetooth.BLE()
@@ -203,13 +440,21 @@ def start_ble():
             (
                 (ubluetooth.UUID(0x2A6E), ubluetooth.FLAG_READ | ubluetooth.FLAG_NOTIFY),
                 (ubluetooth.UUID(0x2A6F), ubluetooth.FLAG_READ | ubluetooth.FLAG_NOTIFY),
+                (ubluetooth.UUID(0x2A6D), ubluetooth.FLAG_READ | ubluetooth.FLAG_NOTIFY),
+                (ubluetooth.UUID(0x2A6C), ubluetooth.FLAG_READ | ubluetooth.FLAG_NOTIFY),
                 (
                     ubluetooth.UUID(RELAY_CMD_UUID_STR),
                     ubluetooth.FLAG_READ | ubluetooth.FLAG_WRITE | ubluetooth.FLAG_NOTIFY,
                 ),
             ),
         )
-        ((_ble_temp_handle, _ble_hum_handle, _ble_relay_handle),) = _ble.gatts_register_services((env_service,))
+        ((
+            _ble_temp_handle,
+            _ble_hum_handle,
+            _ble_press_handle,
+            _ble_elev_handle,
+            _ble_relay_handle,
+        ),) = _ble.gatts_register_services((env_service,))
         _ble.gatts_write(_ble_relay_handle, b"\x00")
 
         name_bytes = BLE_NAME.encode("utf-8")
@@ -242,14 +487,24 @@ def start_ble():
         print(f"BLE not available: {e}")
 
 
-def update_ble_readings(temp, hum):
-    """Update BLE GATT Environmental Sensing characteristics (0.01 units)."""
+def update_ble_readings(temp, hum, pressure_hpa=None, altitude_m=None):
+    """Update BLE GATT Environmental Sensing characteristics (SIG units)."""
     if _ble is None or _ble_temp_handle is None or _ble_hum_handle is None:
         return
     try:
-        import struct
-        _ble.gatts_write(_ble_temp_handle, struct.pack("<h", int(round(temp * 100))))
-        _ble.gatts_write(_ble_hum_handle, struct.pack("<H", int(round(hum * 100))))
+        if temp is not None:
+            _ble.gatts_write(_ble_temp_handle, struct.pack("<h", int(round(temp * 100))))
+        if hum is not None:
+            _ble.gatts_write(_ble_hum_handle, struct.pack("<H", int(round(hum * 100))))
+        if _ble_press_handle is not None and pressure_hpa is not None:
+            # 0x2A6D: Pressure uint32 LE in 0.1 Pa (= hPa * 1000)
+            _ble.gatts_write(_ble_press_handle, struct.pack("<I", int(round(pressure_hpa * 1000))))
+        if _ble_elev_handle is not None and altitude_m is not None:
+            # 0x2A6C: Elevation sint24 LE in 0.01 m (cm)
+            cm = int(round(altitude_m * 100))
+            if cm < 0:
+                cm += 1 << 24
+            _ble.gatts_write(_ble_elev_handle, bytes([cm & 0xFF, (cm >> 8) & 0xFF, (cm >> 16) & 0xFF]))
     except Exception:
         pass
 
@@ -499,6 +754,7 @@ def main():
             time.sleep(5)
 
     sensor = dht.DHT22(Pin(DHT_PIN))
+    baro = BaroSensor(I2C_SDA_PIN, I2C_SCL_PIN, SEA_LEVEL_HPA)
 
     print("\n" + "=" * 50)
     print(f"ESP32 IoT Irrigation System Ready! v{FIRMWARE_VERSION}")
@@ -506,6 +762,7 @@ def main():
     print(f"Broker        : {MQTT_BROKER}:{MQTT_PORT}")
     print(f"Publishing to : {TOPIC_PUB}")
     print(f"Listening on  : {TOPIC_SUB}")
+    print(f"I2C Pins      : SDA={I2C_SDA_PIN}, SCL={I2C_SCL_PIN} (baro={baro.chip or 'not found'})")
     print(f"Relay GPIO    : {RELAY_PIN} (active_low={RELAY_ACTIVE_LOW}, open_drain={RELAY_OPEN_DRAIN})")
     print("Commands: 'regar', 'no_regar', 'relay:high', 'relay:low', 'relay:od', 'relay:pp', 'relay:pin:<n>', 'relay:test', 'reset', 'ota:<url>'")
     print("=" * 50 + "\n")
@@ -513,6 +770,9 @@ def main():
     last_publish = 0
     last_temp = None
     last_hum = None
+    last_pressure = None
+    last_altitude = None
+    last_baro_temp = None
 
     while True:
         try:
@@ -556,21 +816,43 @@ def main():
                     force_publish = True
 
             if force_publish or (current_time - last_publish >= PUBLISH_INTERVAL_SEC):
+                dht_temp = None
+                dht_hum = None
                 try:
                     sensor.measure()
-                    last_temp = sensor.temperature()
-                    last_hum = sensor.humidity()
+                    dht_temp = sensor.temperature()
+                    dht_hum = sensor.humidity()
                 except OSError as dht_err:
                     print(f"DHT22 read error: {dht_err}")
-                    if not force_publish:
-                        last_publish = current_time
-                        time.sleep(0.1)
-                        continue
 
-                if last_temp is not None and last_hum is not None:
+                baro_temp, pressure_hpa, altitude_m, bme_hum = baro.read()
+                if baro_temp is not None:
+                    last_baro_temp = baro_temp
+                if pressure_hpa is not None:
+                    last_pressure = pressure_hpa
+                if altitude_m is not None:
+                    last_altitude = altitude_m
+
+                if dht_temp is not None:
+                    last_temp = dht_temp
+                elif baro_temp is not None:
+                    last_temp = baro_temp
+
+                if dht_hum is not None:
+                    last_hum = dht_hum
+                elif bme_hum is not None:
+                    last_hum = bme_hum
+
+                if last_temp is not None or last_pressure is not None:
                     msg = ujson.dumps({
                         "temp": last_temp,
                         "humidity": last_hum,
+                        "pressure_hpa": last_pressure,
+                        "altitude_m": last_altitude,
+                        "baro_temp": last_baro_temp,
+                        "baro_sensor": baro.chip,
+                        "i2c_sda": I2C_SDA_PIN,
+                        "i2c_scl": I2C_SCL_PIN,
                         "client_id": CLIENT_ID,
                         "irrigation_active": irrigation_active,
                         "relay_pin": RELAY_PIN,
@@ -580,8 +862,12 @@ def main():
                         "firmware_version": FIRMWARE_VERSION,
                     })
                     irrigation_status = "ACTIVE" if irrigation_active else "OFF"
-                    print(f"Temp: {last_temp}C | Humidity: {last_hum}% | Relay: {irrigation_status}")
-                    update_ble_readings(last_temp, last_hum)
+                    print(
+                        f"Temp: {last_temp}C | Hum: {last_hum}% | "
+                        f"Press: {last_pressure} hPa | Alt: {last_altitude} m | "
+                        f"Baro: {baro.chip} | Relay: {irrigation_status}"
+                    )
+                    update_ble_readings(last_temp, last_hum, last_pressure, last_altitude)
                     client.publish(TOPIC_PUB, msg, qos=0)
                 last_publish = current_time
 

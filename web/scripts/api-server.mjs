@@ -70,6 +70,10 @@ const state = {
   sensor: {
     temperature: null,
     humidity: null,
+    pressure_hpa: null,
+    altitude_m: null,
+    baro_temp: null,
+    baro_sensor: null,
     vpd_kpa: null,
     irrigation_active: false,
     client_id: null,
@@ -161,6 +165,11 @@ mqttClient.on('message', (topic, payloadBuffer) => {
     state.sensor = {
       temperature: temp != null ? Number(temp) : null,
       humidity: hum != null ? Number(hum) : null,
+      pressure_hpa:
+        data.pressure_hpa != null ? Number(data.pressure_hpa) : state.sensor.pressure_hpa,
+      altitude_m: data.altitude_m != null ? Number(data.altitude_m) : state.sensor.altitude_m,
+      baro_temp: data.baro_temp != null ? Number(data.baro_temp) : state.sensor.baro_temp,
+      baro_sensor: data.baro_sensor ?? state.sensor.baro_sensor,
       vpd_kpa: vpd,
       irrigation_active: active,
       client_id: data.client_id ?? state.sensor.client_id,
@@ -170,7 +179,7 @@ mqttClient.on('message', (topic, payloadBuffer) => {
       relay_pin: data.relay_pin ?? state.sensor.relay_pin,
     };
 
-    if (state.sensor.temperature != null && state.sensor.humidity != null) {
+    if (state.sensor.temperature != null || state.sensor.pressure_hpa != null) {
       state.riegoHistory.push({ ...state.sensor });
       if (state.riegoHistory.length > MAX_HISTORY) state.riegoHistory.shift();
     }

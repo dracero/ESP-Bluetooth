@@ -10,11 +10,11 @@ Repositorio unificado dentro de `/run/media/dracero/DiscoMecanico/AIProjects/Mob
   - `app/src/main/java/com/fadena/mobile/MainActivity.kt` — UI oscura con botón principal para alternar entre **Vista de Riego** y **Vista de Peso (Balanza 5 kg)**.
   - `app/src/main/java/com/fadena/mobile/SensorViewModel.kt` — estado reactivo (`AppView.RIEGO` / `AppView.PESO`), polling Wi-Fi y comandos Wi-Fi/BLE.
   - `app/src/main/java/com/fadena/mobile/WifiSensorClient.kt` — cliente HTTP para `/api/status`, `/api/command`, `/api/scale/status` y `/api/scale/command`.
-  - `app/src/main/java/com/fadena/mobile/BleSensorClient.kt` — cliente GATT BLE para `ESP32-Riego-IoT` (`0x181A`) y `ESP32-Balanza-IoT` (`0x181D`), compatible con API 33+.
+  - `app/src/main/java/com/fadena/mobile/BleSensorClient.kt` — cliente GATT BLE para `ESP32-Riego-IoT` (`0x181A`, con cola explícita `readQueue` y `refreshGattCache()`) y `ESP32-Balanza-IoT` (`0x181D`), compatible con API 33+.
 - `esp32/` — Firmwares MicroPython autocontenidos con OTA (HTTP + WebREPL), MQTT TLS y BLE.
   - `esp32/.env.example` — plantilla de variables de entorno (Wi-Fi, MQTT, OTA, pines).
   - `esp32/README.md` — guía detallada de cableado eléctrico y comandos.
-  - `esp32/riego/main.py` (`v2.0.3`) y `esp32/riego/diagram.json`.
+  - `esp32/riego/main.py` (`v2.1.0`) y `esp32/riego/diagram.json` (DHT22 + autodetección I2C BMP180/BMP280/BME280 + Relé 5V).
   - `esp32/balanza/main.py` (`v1.0.1`) y `esp32/balanza/diagram.json`.
 - `web/` — Aplicación web en **Astro** + puente HTTP/MQTT integrado + **Centro de Actualizaciones OTA**.
   - `web/src/pages/index.astro` y `web/src/styles/app.css` — interfaz web con vistas **Riego**, **Peso** y **Actualizaciones OTA** (Wi-Fi y Web BLE).
@@ -28,8 +28,9 @@ Repositorio unificado dentro de `/run/media/dracero/DiscoMecanico/AIProjects/Mob
 
 - **Botón principal de cambio de vista**: alterna de forma directa entre **Vista de Riego** y **Vista de Peso (Balanza 5 kg)**.
 - **Vista de Riego**:
-  - **Wi-Fi**: consulta `GET /api/status` cada `4 s` (temperatura, humedad, VPD, estado del relé, ubicación y razonamiento) y envía `POST /api/command` (`regar`, `no_regar`).
-  - **BLE**: escanea `ESP32-Riego-IoT`, lee servicio `0x181A` (`0x2A6E` Temp, `0x2A6F` Hum) y lee/escribe `a0010002-fada-4e41-8000-00805f9b34fb` para activar o detener el relé.
+  - Muestra tarjetas principales (`MetricCard`) para **Temperatura (`°C`)**, **Humedad (`%`)**, **Presión (`hPa`)** y **Altitud (`m`)**, además del chip barométrico detectado (`BMP280` / `BMP180` / `BME280`).
+  - **Wi-Fi**: consulta `GET /api/status` cada `4 s` (temperatura, humedad, presión, altitud, sensor barométrico, VPD, estado del relé, ubicación y razonamiento) y envía `POST /api/command` (`regar`, `no_regar`).
+  - **BLE**: escanea `ESP32-Riego-IoT`, lee servicio `0x181A` (`0x2A6E` Temp, `0x2A6F` Hum, `0x2A6D` Presión, `0x2A6C` Altitud) y lee/escribe `a0010002-fada-4e41-8000-00805f9b34fb` para activar o detener el relé. Usa una cola explícita (`readQueue`) para que una característica vacía o fallida no bloquee la lectura de Presión y Altitud, y ejecuta `refreshGattCache()` para evitar caché GATT vieja de Android.
 - **Vista de Peso (Balanza 5 kg HX711)**:
   - Muestra tarjetas en **gramos (`g`)** y **kilogramos (`kg`)**, barra visual de capacidad (`0–5000 g`), estado (`Estable` / `Midiendo...` / `SOBRECARGA`), factor de calibración y lectura cruda (`raw`).
   - **Wi-Fi**: consulta `GET /api/scale/status` cada `2 s` (con fallback a `scale` dentro de `/api/status`) y envía `POST /api/scale/command` (`tare`, `cal:<gramos>`).
@@ -49,7 +50,34 @@ JAVA_HOME=/home/dracero/.local/jdk-17 /home/dracero/.local/gradle/bin/gradle ass
 
 ---
 
-## 2. Firmware ESP32-S3 — Riego + Relé 5V / 80mA (`esp32/riego/main.py` · `v2.0.3`)
+## 2. Firmware ESP32 / ESP32-S3 — Riego + Sensor Barométrico I2C (`esp32/riego/main.py` · `v2.1.0`)
+
+Soporta **DHT22** (`GPIO 15`) y **sensor barométrico I2C** con autodetección automática (`BMP180` `0x55`, `BMP280` `0x58` y `BME280` `0x60`) para **temperatura, presión (`hPa`) y altitud (`m`)**, publicando también por BLE (`0x2A6D` presión y `0x2A6C` altitud).
+
+- Usa hardware `I2C(0)` (con fallback a `SoftI2C`) y un guard anti-bus flotante (`if len(devices) > 16: return False`) para evitar lecturas falsas o demoras cuando aún no hay sensor conectado.
+- Pines I2C autoseleccionados: **ESP32 clásico** `SDA=GPIO 21`, `SCL=GPIO 22` | **ESP32-S3** `SDA=GPIO 8`, `SCL=GPIO 9` (sobreescribibles en `.env` con `I2C_SDA_PIN`, `I2C_SCL_PIN` y `SEA_LEVEL_HPA`).
+
+### Cableado verificado del módulo `BMP280` / `BME280` (6 pines)
+
+| Pata del módulo | **ESP32-S3** | **ESP32 clásico** | Nota |
+|---|---|---|---|
+| `VCC` | `3V3` | `3V3` | **Nunca `5V`** |
+| `GND` | `GND` | `GND` | Masa común |
+| `SCL` | `GPIO 9` | `GPIO 22` | Reloj I2C |
+| `SDA` | `GPIO 8` | `GPIO 21` | Datos I2C |
+| `CSB` | Libre o `3V3` | Libre o `3V3` | `3V3` fuerza modo I2C (si se deja libre, muchos módulos traen pull-up interno) |
+| `SDO` | Libre o `GND` | Libre o `GND` | `GND` fija dirección `0x76` (evitar cruzar con `CSB` en protoboard) |
+
+- En módulos de 5 patas tipo **BMP180 (GY-68)** (`VIN / 3.3V / GND / SCL / SDA`): usar **un solo positivo** (`3V3 → 3.3V` dejando `VIN` libre, o `3V3 → VIN` dejando `3.3V` libre), `GND → GND`, `SCL` y `SDA`. Ver detalle en [esp32/README.md](esp32/README.md).
+
+### Cargar firmware por USB (`mpremote`)
+Con el ESP32-S3 conectado al puerto **`COM`** (`/dev/ttyACM0`, preservando `.env` y `lib/` existentes):
+```bash
+mpremote connect /dev/ttyACM0 fs cp esp32/riego/main.py :main.py
+mpremote connect /dev/ttyACM0 reset
+```
+
+> **Protección eléctrica en ESP32-S3**: el límite absoluto de `3V3` y de todos los GPIOs es **`3.6V`** (no son tolerantes a `5V`). Cablear siempre **sin tensión**. Si se alimenta un módulo relé de `5V` sin optoacoplador (`JQC3F-05VDC-C`), usar preferentemente un módulo relé con optoacoplador (lógica `3.3V` / bobina `5V`), un relé de `3.3V`, o un transistor NPN (`BC337`/`2N2222` + `1 kΩ`) entre `GPIO 16` e `IN` para que el GPIO nunca reciba retorno de tensión superior a `3.3V`.
 
 ### Pines compatibles con ESP32-S3 N16R8
 En el **ESP32-S3**, `GPIO 26`–`37` están reservados para Flash/PSRAM interna y `GPIO 19`/`20` se usan para USB nativo. Por eso los pines por defecto son seguros para ESP32-S3 (y también válidos en ESP32 clásico):
@@ -141,12 +169,14 @@ npm run dev      # Inicia Web Astro (:4321) + API/Puente MQTT Wi-Fi (:8000)
   ```
 
 ### Endpoints expuestos por `web/scripts/api-server.mjs` (`:8000`)
-- `GET /api/status` — estado MQTT, telemetría de riego (con cálculo de VPD e historial) y de balanza.
+- `GET /api/status` — estado MQTT, telemetría de riego (incluyendo `pressure_hpa`, `altitude_m`, `baro_temp`, `baro_sensor`, cálculo de VPD e historial) y de balanza.
 - `GET /api/scale/status` — telemetría e historial específicos de la balanza HX711.
 - `POST /api/command` — publica `{"command": "..."}` en `fadena/riego/cmd`.
 - `POST /api/scale/command` — publica `{"command": "..."}` en `fadena/balanza/cmd`.
 - `GET /ota/*` — sirve `manifest.json`, `riego/main.py` y `balanza/main.py`.
 - `GET /api/mobile/Mobile_FADENA.apk` — descarga directa del APK debug compilado.
+
+En la vista de **Riego** de la web Astro se muestran **Presión atmosférica (`hPa`)**, **Altitud estimada (`m`)** y **Sensor barométrico**, tanto por **Wi-Fi** (`/api/status`) como por **Web BLE** (`0x2A6D` presión y `0x2A6C` altitud).
 
 *(Si en algún entorno sin acceso al broker necesitas pasar credenciales propias, definí `MQTT_BROKER`, `MQTT_PORT`, `MQTT_USER` y `MQTT_PASS` en `.env` sin subir contraseñas reales al repositorio.)*
 

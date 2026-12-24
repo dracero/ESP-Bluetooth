@@ -21,6 +21,9 @@ data class SensorUiState(
     val serverUrl: String = "http://192.168.0.86:8000",
     val temperature: Double? = null,
     val humidity: Double? = null,
+    val pressureHpa: Double? = null,
+    val altitudeM: Double? = null,
+    val baroSensor: String? = null,
     val vpdKpa: Double? = null,
     val irrigationActive: Boolean = false,
     val locationName: String = "--",
@@ -48,6 +51,8 @@ class SensorViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     temperature = reading.temperature ?: it.temperature,
                     humidity = reading.humidity ?: it.humidity,
+                    pressureHpa = reading.pressureHpa ?: it.pressureHpa,
+                    altitudeM = reading.altitudeM ?: it.altitudeM,
                     irrigationActive = reading.irrigationActive ?: it.irrigationActive,
                     weightGrams = reading.weightGrams ?: it.weightGrams,
                     weightKg = reading.weightKg ?: it.weightKg,
@@ -210,6 +215,9 @@ class SensorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 temperature = res.temperature ?: it.temperature,
                 humidity = res.humidity ?: it.humidity,
+                pressureHpa = res.pressureHpa ?: it.pressureHpa,
+                altitudeM = res.altitudeM ?: it.altitudeM,
+                baroSensor = res.baroSensor ?: it.baroSensor,
                 vpdKpa = res.vpdKpa ?: it.vpdKpa,
                 irrigationActive = res.irrigationActive,
                 locationName = res.locationName,
