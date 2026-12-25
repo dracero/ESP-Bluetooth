@@ -423,6 +423,21 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { detail: 'Not Found' });
 });
 
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.log(`[api-server] Puerto ${API_PORT} ya en uso; reutilizando instancia existente.`);
+    try {
+      mqttClient.end(true);
+    } catch {}
+    process.exit(0);
+  }
+  console.error('[api-server] Error en servidor HTTP:', err.message);
+  try {
+    mqttClient.end(true);
+  } catch {}
+  process.exit(1);
+});
+
 server.listen(API_PORT, API_HOST, () => {
   console.log(`[api-server] API Wi-Fi / MQTT escuchando en http://${API_HOST}:${API_PORT}`);
 });
