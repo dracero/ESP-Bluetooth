@@ -18,9 +18,10 @@ from machine import I2C, Pin, SoftI2C
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "riego"
-FIRMWARE_VERSION = "2.2.0"
+FIRMWARE_VERSION = "2.2.2"
 RELAY_CFG_FILE = "relay_cfg.json"
 SCALE_CAL_FILE = "scale_cal.json"
+BARO_CFG_FILE = "baro_cfg.json"
 
 RELAY_CMD_UUID_STR = "a0010002-fada-4e41-8000-00805f9b34fb"
 SCALE_CMD_UUID_STR = "a0010001-fada-4e41-8000-00805f9b34fb"
@@ -87,6 +88,8 @@ HX711_DT_PIN = int(_dev_env.get("HX711_DT_PIN", "4"))
 HX711_SCK_PIN = int(_dev_env.get("HX711_SCK_PIN", "5"))
 HX711_SCALE_FACTOR = float(_dev_env.get("HX711_SCALE_FACTOR", "420.0"))
 HX711_MAX_CAPACITY_G = float(_dev_env.get("HX711_MAX_CAPACITY_G", "5000.0"))
+HX711_ZERO_TRACK_G = float(_dev_env.get("HX711_ZERO_TRACK_G", "6.0"))
+HX711_DEADBAND_G = float(_dev_env.get("HX711_DEADBAND_G", "2.5"))
 
 
 # ============================================================================
@@ -415,6 +418,48 @@ class BaroSensor:
             self.chip = None
             return None, None, None, None
 
+    def load_calibration(self, path=BARO_CFG_FILE):
+        try:
+            with open(path, "r") as f:
+                data = ujson.loads(f.read())
+            if "sea_level_hpa" in data:
+                val = float(data["sea_level_hpa"])
+                if 800.0 <= val <= 1150.0:
+                    self.sea_level_hpa = round(val, 2)
+                    print(f"Loaded baro calibration: sea_level_hpa={self.sea_level_hpa} hPa")
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def save_calibration(self, path=BARO_CFG_FILE):
+        try:
+            with open(path, "w") as f:
+                f.write(ujson.dumps({"sea_level_hpa": round(self.sea_level_hpa, 2)}))
+            return True
+        except Exception as e:
+            print(f"Baro cfg save error: {e}")
+            return False
+
+    def set_sea_level_hpa(self, qnh_hpa):
+        qnh = float(qnh_hpa)
+        if not (800.0 <= qnh <= 1150.0):
+            raise ValueError("QNH out of valid range (800..1150 hPa)")
+        self.sea_level_hpa = round(qnh, 2)
+        self.save_calibration()
+        print(f"Baro QNH updated: sea_level_hpa={self.sea_level_hpa} hPa")
+        return self.sea_level_hpa
+
+    def calibrate_altitude(self, known_alt_m):
+        alt = float(known_alt_m)
+        if not (-500.0 <= alt <= 9000.0):
+            raise ValueError("Altitude out of valid range (-500..9000 m)")
+        _, pressure_hpa, _, _ = self.read()
+        if not pressure_hpa or pressure_hpa <= 0:
+            raise OSError("BaroSensor pressure unavailable for calibration")
+        qnh = pressure_hpa / ((1.0 - (alt / 44330.0)) ** (1.0 / 0.19029495))
+        return self.set_sea_level_hpa(qnh)
+
 # ============================================================================
 # SAFE RELAY & LED SETUP (Initialize OFF immediately to prevent boot glitch)
 # ============================================================================
@@ -491,6 +536,7 @@ _ble_scale_cmd_handle = None
 _ble_conn_handle = None
 _ble_pending_cmds = []
 _scale_pending_cmds = []
+_baro_pending_cmds = []
 _ota_started = False
 _pending_ota_url = None
 _pending_reset = False
@@ -810,8 +856,28 @@ def _handle_command_text(cmd_text):
     elif lower == "relay:test":
         _pending_relay_test = True
         return False
+    elif lower.startswith("alt:") or lower.startswith("qnh:"):
+        _baro_pending_cmds.append(cmd)
+        return False
     else:
         print(f"Unknown command: {cmd_text}")
+    return False
+
+
+def _process_baro_command(cmd_text, baro):
+    cmd = cmd_text.strip()
+    lower = cmd.lower()
+    try:
+        if lower.startswith("alt:"):
+            val = float(cmd.split(":", 1)[1].strip().replace(",", "."))
+            baro.calibrate_altitude(val)
+            return True
+        if lower.startswith("qnh:"):
+            val = float(cmd.split(":", 1)[1].strip().replace(",", "."))
+            baro.set_sea_level_hpa(val)
+            return True
+    except Exception as e:
+        print(f"Baro command failed ({cmd}): {e}")
     return False
 
 
@@ -962,6 +1028,7 @@ def main():
 
     sensor = dht.DHT22(Pin(DHT_PIN))
     baro = BaroSensor(I2C_SDA_PIN, I2C_SCL_PIN, SEA_LEVEL_HPA)
+    baro.load_calibration()
     scale = HX711(HX711_DT_PIN, HX711_SCK_PIN, scale_factor=HX711_SCALE_FACTOR)
     if not scale.load_calibration():
         try:
@@ -979,7 +1046,7 @@ def main():
     print(f"I2C Pins      : SDA={I2C_SDA_PIN}, SCL={I2C_SCL_PIN} (baro={baro.chip or 'not found'})")
     print(f"HX711 Pins    : DT={HX711_DT_PIN}, SCK={HX711_SCK_PIN}")
     print(f"Relay GPIO    : {RELAY_PIN} (active_low={RELAY_ACTIVE_LOW}, open_drain={RELAY_OPEN_DRAIN})")
-    print("Commands: 'regar', 'no_regar', 'relay:*', 'tare', 'cal:<g>', 'factor:<v>', 'reset', 'ota:<url>'")
+    print("Commands: 'regar', 'no_regar', 'relay:*', 'alt:<m>', 'qnh:<hPa>', 'tare', 'cal:<g>', 'factor:<v>', 'reset', 'ota:<url>'")
     print("=" * 50 + "\n")
 
     last_publish = 0
@@ -990,6 +1057,8 @@ def main():
     last_altitude = None
     last_baro_temp = None
     recent_weights = []
+    prev_raw_g = None
+    last_pub_g = None
     hx711_ok = False
 
     while True:
@@ -1024,10 +1093,16 @@ def main():
                 _force_publish_flag = False
                 force_publish = True
 
+            while _baro_pending_cmds:
+                if _process_baro_command(_baro_pending_cmds.pop(0), baro):
+                    force_publish = True
+
             force_scale_publish = False
             while _scale_pending_cmds:
                 if _process_scale_command(_scale_pending_cmds.pop(0), scale):
                     recent_weights = []
+                    prev_raw_g = None
+                    last_pub_g = None
                     force_scale_publish = True
 
             current_time = time.time()
@@ -1035,9 +1110,24 @@ def main():
             # Read HX711 scale every ~2 s (non-blocking timeout if absent)
             if force_scale_publish or (current_time - last_scale_publish >= 2):
                 try:
-                    weight_g, raw = scale.get_grams(samples=4)
-                    if -1.5 < weight_g < 1.5:
+                    weight_g, raw = scale.get_grams(samples=6)
+                    raw_g = (raw - scale.offset) / scale.scale_factor
+                    # Auto Zero-Tracking (RAM-only, absorbs slow thermal/mechanical drift)
+                    if (
+                        prev_raw_g is not None
+                        and abs(raw_g) <= HX711_ZERO_TRACK_G
+                        and abs(raw_g - prev_raw_g) <= 1.0
+                    ):
+                        scale.offset = int(round(scale.offset + (raw - scale.offset) * 0.35))
+                        weight_g = round((raw - scale.offset) / scale.scale_factor, 2)
+                    prev_raw_g = (raw - scale.offset) / scale.scale_factor
+                    # Adaptive EMA smoothing for small fluctuations
+                    if last_pub_g is not None and abs(weight_g - last_pub_g) < 3.0:
+                        weight_g = round(0.4 * weight_g + 0.6 * last_pub_g, 2)
+                    # Deadband at zero
+                    if abs(weight_g) <= HX711_DEADBAND_G:
                         weight_g = 0.0
+                    last_pub_g = weight_g
                     recent_weights.append(weight_g)
                     if len(recent_weights) > 3:
                         recent_weights.pop(0)
@@ -1109,6 +1199,7 @@ def main():
                     "humidity": last_hum,
                     "pressure_hpa": last_pressure,
                     "altitude_m": last_altitude,
+                    "sea_level_hpa": baro.sea_level_hpa,
                     "baro_temp": last_baro_temp,
                     "baro_sensor": baro.chip,
                     "dht_ok": dht_temp is not None,

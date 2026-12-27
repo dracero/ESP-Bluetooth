@@ -14,7 +14,7 @@ from machine import Pin
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "balanza"
-FIRMWARE_VERSION = "1.0.1"
+FIRMWARE_VERSION = "1.0.2"
 
 CAL_FILE = "scale_cal.json"
 SCALE_CMD_UUID_STR = "a0010001-fada-4e41-8000-00805f9b34fb"
@@ -57,6 +57,8 @@ HX711_DT_PIN = int(_dev_env.get("HX711_DT_PIN", "4"))
 HX711_SCK_PIN = int(_dev_env.get("HX711_SCK_PIN", "5"))
 HX711_SCALE_FACTOR = float(_dev_env.get("HX711_SCALE_FACTOR", "420.0"))
 HX711_MAX_CAPACITY_G = float(_dev_env.get("HX711_MAX_CAPACITY_G", "5000.0"))
+HX711_ZERO_TRACK_G = float(_dev_env.get("HX711_ZERO_TRACK_G", "6.0"))
+HX711_DEADBAND_G = float(_dev_env.get("HX711_DEADBAND_G", "2.5"))
 PUBLISH_INTERVAL_SEC = int(_dev_env.get("PUBLISH_INTERVAL_SEC", "2"))
 BLE_NAME = _dev_env.get("BLE_NAME", "ESP32-Balanza-IoT")
 
@@ -438,6 +440,8 @@ def main():
 
     last_publish = 0
     recent_weights = []
+    prev_raw_g = None
+    last_pub_g = None
 
     while True:
         try:
@@ -454,10 +458,14 @@ def main():
             while _mqtt_pending_cmds:
                 if _process_command(_mqtt_pending_cmds.pop(0), scale):
                     recent_weights = []
+                    prev_raw_g = None
+                    last_pub_g = None
                     force_publish = True
             while _ble_pending_cmds:
                 if _process_command(_ble_pending_cmds.pop(0), scale):
                     recent_weights = []
+                    prev_raw_g = None
+                    last_pub_g = None
                     force_publish = True
 
             current_time = time.time()
@@ -470,8 +478,23 @@ def main():
                     time.sleep(0.2)
                     continue
 
-                if -1.5 < weight_g < 1.5:
+                raw_g = (raw - scale.offset) / scale.scale_factor
+                # Auto Zero-Tracking (RAM-only, absorbs slow thermal/mechanical drift)
+                if (
+                    prev_raw_g is not None
+                    and abs(raw_g) <= HX711_ZERO_TRACK_G
+                    and abs(raw_g - prev_raw_g) <= 1.0
+                ):
+                    scale.offset = int(round(scale.offset + (raw - scale.offset) * 0.35))
+                    weight_g = round((raw - scale.offset) / scale.scale_factor, 2)
+                prev_raw_g = (raw - scale.offset) / scale.scale_factor
+                # Adaptive EMA smoothing for small fluctuations
+                if last_pub_g is not None and abs(weight_g - last_pub_g) < 3.0:
+                    weight_g = round(0.4 * weight_g + 0.6 * last_pub_g, 2)
+                # Deadband at zero
+                if abs(weight_g) <= HX711_DEADBAND_G:
                     weight_g = 0.0
+                last_pub_g = weight_g
 
                 recent_weights.append(weight_g)
                 if len(recent_weights) > 3:

@@ -129,6 +129,23 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
           <button id="btn-no-regar" class="btn" type="button">⏸️ Detener</button>
           <button id="btn-riego-reset" class="btn amber" type="button">🔄 Reiniciar ESP32</button>
         </div>
+
+        <article class="card">
+          <span class="card-title">Calibrar altitud (BMP280 / BMP180 / BME280)</span>
+          <div class="input-row">
+            <input
+              id="alt-meters-input"
+              class="field"
+              type="number"
+              min="-500"
+              max="9000"
+              step="0.5"
+              placeholder="Altitud real en m (ej. 25)"
+              aria-label="Altitud real en metros"
+            />
+            <button id="btn-cal-alt" class="btn cyan" type="button">📏 Calibrar Altitud</button>
+          </div>
+        </article>
       </section>
 
       <!-- ================= VISTA 2: PESO (BALANZA 5 KG HX711) ================= -->
@@ -394,7 +411,11 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
           el('r-pressure').textContent = `${Number(s.pressure_hpa).toFixed(1)} hPa`;
         }
         if (s.altitude_m != null) {
-          el('r-altitude').textContent = `${Number(s.altitude_m).toFixed(1)} m`;
+          const altText = `${Number(s.altitude_m).toFixed(1)} m`;
+          el('r-altitude').textContent =
+            s.sea_level_hpa != null
+              ? `${altText} (QNH ${Number(s.sea_level_hpa).toFixed(1)} hPa)`
+              : altText;
         }
         if (s.baro_sensor) el('r-baro-sensor').textContent = s.baro_sensor;
         el('r-relay').textContent = s.irrigation_active ? 'ACTIVA (ON)' : 'APAGADA (OFF)';
@@ -981,6 +1002,14 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
       el('btn-regar').addEventListener('click', () => sendDeviceCommand('riego', 'regar'));
       el('btn-no-regar').addEventListener('click', () => sendDeviceCommand('riego', 'no_regar'));
       el('btn-riego-reset').addEventListener('click', () => sendDeviceCommand('riego', 'reset'));
+      el('btn-cal-alt').addEventListener('click', () => {
+        const val = parseFloat(el('alt-meters-input').value);
+        if (!Number.isFinite(val) || val < -500 || val > 9000) {
+          setBanner('✗ Ingresa una altitud válida en metros (-500 a 9000)', true);
+          return;
+        }
+        sendDeviceCommand('riego', `alt:${val}`);
+      });
 
       el('btn-tare').addEventListener('click', () => sendDeviceCommand('balanza', 'tare'));
       el('btn-scale-reset').addEventListener('click', () => sendDeviceCommand('balanza', 'reset'));

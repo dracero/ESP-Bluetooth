@@ -72,6 +72,7 @@ const state = {
     humidity: null,
     pressure_hpa: null,
     altitude_m: null,
+    sea_level_hpa: null,
     baro_temp: null,
     baro_sensor: null,
     vpd_kpa: null,
@@ -168,6 +169,8 @@ mqttClient.on('message', (topic, payloadBuffer) => {
       pressure_hpa:
         data.pressure_hpa != null ? Number(data.pressure_hpa) : state.sensor.pressure_hpa,
       altitude_m: data.altitude_m != null ? Number(data.altitude_m) : state.sensor.altitude_m,
+      sea_level_hpa:
+        data.sea_level_hpa != null ? Number(data.sea_level_hpa) : state.sensor.sea_level_hpa,
       baro_temp: data.baro_temp != null ? Number(data.baro_temp) : state.sensor.baro_temp,
       baro_sensor: data.baro_sensor ?? state.sensor.baro_sensor,
       vpd_kpa: vpd,
