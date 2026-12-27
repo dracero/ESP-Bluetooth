@@ -109,15 +109,18 @@ class BleSensorClient(
     }
 
     private fun readNextQueuedCharacteristic(g: BluetoothGatt) {
-        while (readQueue.isNotEmpty()) {
-            val next = readQueue.removeFirst()
-            val started = try {
-                g.readCharacteristic(next)
-            } catch (_: Exception) {
-                false
+        handler.postDelayed({
+            if (gatt != g || !isConnected) return@postDelayed
+            while (readQueue.isNotEmpty()) {
+                val next = readQueue.removeFirst()
+                val started = try {
+                    g.readCharacteristic(next)
+                } catch (_: Exception) {
+                    false
+                }
+                if (started) return@postDelayed
             }
-            if (started) return
-        }
+        }, 80L)
     }
 
     private val pollRunnable = object : Runnable {
@@ -136,12 +139,18 @@ class BleSensorClient(
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!scanning) return
             val device = result.device
             val name = device.name ?: result.scanRecord?.deviceName
-            val expected = targetDeviceName()
-            if (name == expected) {
+            val matches = if (activeTarget == BleTarget.BALANZA) {
+                name == TARGET_BALANZA || name == TARGET_RIEGO
+            } else {
+                name == TARGET_RIEGO
+            }
+            if (matches) {
+                val matchedName = name ?: targetDeviceName()
                 stopScan()
-                onUpdate(snapshot(false, "Conectando a $expected..."))
+                onUpdate(snapshot(false, "Conectando a $matchedName..."))
                 gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             }
         }
@@ -158,13 +167,16 @@ class BleSensorClient(
                 isConnected = true
                 refreshedOnce = false
                 onUpdate(snapshot(true, "Conectado BLE · descubriendo..."))
-                g.discoverServices()
+                handler.postDelayed({
+                    if (gatt == g && isConnected) {
+                        g.discoverServices()
+                    }
+                }, 400L)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 isConnected = false
                 handler.removeCallbacks(pollRunnable)
                 readQueue.clear()
                 clearChars()
-                refreshGattCache(g)
                 try {
                     g.close()
                 } catch (_: Exception) {
@@ -172,7 +184,8 @@ class BleSensorClient(
                 if (gatt == g) {
                     gatt = null
                 }
-                onUpdate(snapshot(false, "BLE desconectado"))
+                val msg = if (status != 0) "BLE desconectado (código $status)" else "BLE desconectado"
+                onUpdate(snapshot(false, msg))
             }
         }
 
@@ -213,8 +226,12 @@ class BleSensorClient(
                 scaleCmdChar = service.getCharacteristic(SCALE_CMD_CHAR_UUID)
                 onUpdate(snapshot(true, "BLE conectado ($expected)"))
             }
+            try {
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+            } catch (_: Exception) {
+            }
             handler.removeCallbacks(pollRunnable)
-            handler.post(pollRunnable)
+            handler.postDelayed(pollRunnable, 300L)
         }
 
         @Deprecated("Deprecated in API 33")
@@ -374,7 +391,6 @@ class BleSensorClient(
         readQueue.clear()
         try {
             gatt?.disconnect()
-            gatt?.let { refreshGattCache(it) }
             gatt?.close()
         } catch (_: Exception) {
         }

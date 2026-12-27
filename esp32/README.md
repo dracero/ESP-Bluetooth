@@ -4,9 +4,9 @@ Esta carpeta contiene los dos firmwares MicroPython autocontenidos con **actuali
 
 ---
 
-## 1. Firmware de Riego (`esp32/riego/main.py` · `v2.1.0`)
+## 1. Firmware unificado de Riego + Barómetro + Balanza (`esp32/riego/main.py` · `v2.2.0`)
 
-Monitorea temperatura y humedad con un **DHT22** (`GPIO 15`), autodetección de **sensor barométrico I2C (BMP180 / BMP280 / BME280)** para temperatura, presión (`hPa`) y altitud (`m`), y controla un **relé de 5V y 80mA** (`GPIO 16`, compatible con **ESP32-S3 N16R8** y ESP32 clásico).
+Monitorea temperatura y humedad con **DHT22** (`GPIO 15`), **sensor barométrico I2C (BMP180 / BMP280 / BME280)** para presión (`hPa`) y altitud (`m`), **balanza 5 kg HX711** (`DT=GPIO 4`, `SCK=GPIO 5`), y controla un **relé de 5V y 80mA** (`GPIO 16`). Expone ambos servicios BLE (`0x181A` y `0x181D`) y ambos topics MQTT (`fadena/riego/*` y `fadena/balanza/*`).
 
 ### Conexión del sensor barométrico I2C de 5 patas (`BMP180` GY-68 / variantes)
 

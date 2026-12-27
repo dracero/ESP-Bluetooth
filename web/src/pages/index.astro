@@ -594,8 +594,12 @@ const envApiBase = import.meta.env.PUBLIC_API_URL || '';
         const cfg = BLE_TARGETS[viewKey];
         try {
           setStatus(false, 'Buscando BLE...', `Escaneando ${cfg.name}...`);
+          const filters =
+            viewKey === 'balanza'
+              ? [{ name: 'ESP32-Balanza-IoT' }, { name: 'ESP32-Riego-IoT' }]
+              : [{ name: cfg.name }];
           const device = await navigator.bluetooth.requestDevice({
-            filters: [{ name: cfg.name }],
+            filters,
             optionalServices: [cfg.service],
           });
           device.addEventListener('gattserverdisconnected', () => {

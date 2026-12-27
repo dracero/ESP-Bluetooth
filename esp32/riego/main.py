@@ -18,10 +18,12 @@ from machine import I2C, Pin, SoftI2C
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "riego"
-FIRMWARE_VERSION = "2.1.0"
+FIRMWARE_VERSION = "2.2.0"
 RELAY_CFG_FILE = "relay_cfg.json"
+SCALE_CAL_FILE = "scale_cal.json"
 
 RELAY_CMD_UUID_STR = "a0010002-fada-4e41-8000-00805f9b34fb"
+SCALE_CMD_UUID_STR = "a0010001-fada-4e41-8000-00805f9b34fb"
 
 
 def _load_device_env(path=".env"):
@@ -77,6 +79,113 @@ _is_s3 = "S3" in os.uname().machine.upper()
 I2C_SDA_PIN = int(_dev_env.get("I2C_SDA_PIN", "8" if _is_s3 else "21"))
 I2C_SCL_PIN = int(_dev_env.get("I2C_SCL_PIN", "9" if _is_s3 else "22"))
 SEA_LEVEL_HPA = float(_dev_env.get("SEA_LEVEL_HPA", "1013.25"))
+
+# HX711 5 kg load cell (free GPIOs on both ESP32-S3 and classic ESP32)
+SCALE_TOPIC_SUB = _dev_env.get("SCALE_TOPIC_SUB", "fadena/balanza/cmd").encode("utf-8")
+SCALE_TOPIC_PUB = _dev_env.get("SCALE_TOPIC_PUB", "fadena/balanza/estado").encode("utf-8")
+HX711_DT_PIN = int(_dev_env.get("HX711_DT_PIN", "4"))
+HX711_SCK_PIN = int(_dev_env.get("HX711_SCK_PIN", "5"))
+HX711_SCALE_FACTOR = float(_dev_env.get("HX711_SCALE_FACTOR", "420.0"))
+HX711_MAX_CAPACITY_G = float(_dev_env.get("HX711_MAX_CAPACITY_G", "5000.0"))
+
+
+# ============================================================================
+# SELF-CONTAINED HX711 24-BIT LOAD CELL DRIVER (Channel A, Gain 128)
+# ============================================================================
+class HX711:
+    """Non-blocking-timeout HX711 driver embedded for single-file OTA updates."""
+
+    def __init__(self, dt_pin, sck_pin, scale_factor=420.0):
+        self.dt = Pin(dt_pin, Pin.IN)
+        self.sck = Pin(sck_pin, Pin.OUT, value=0)
+        self.offset = 0
+        self.scale_factor = scale_factor if scale_factor != 0 else 420.0
+        self.tare_applied = False
+
+    def is_ready(self):
+        return self.dt.value() == 0
+
+    def wait_ready(self, timeout_ms=250):
+        deadline = time.ticks_add(time.ticks_ms(), timeout_ms)
+        while not self.is_ready():
+            if time.ticks_diff(deadline, time.ticks_ms()) <= 0:
+                return False
+            time.sleep_ms(2)
+        return True
+
+    def read_raw(self, timeout_ms=250):
+        if not self.wait_ready(timeout_ms):
+            raise OSError("HX711 timeout waiting for DT low")
+        value = 0
+        for _ in range(24):
+            self.sck.value(1)
+            time.sleep_us(1)
+            value = (value << 1) | self.dt.value()
+            self.sck.value(0)
+            time.sleep_us(1)
+        # 25th pulse selects Channel A, Gain 128 for next conversion
+        self.sck.value(1)
+        time.sleep_us(1)
+        self.sck.value(0)
+        time.sleep_us(1)
+        if value & 0x800000:
+            value -= 0x1000000
+        return value
+
+    def read_average(self, samples=5, timeout_ms=250):
+        readings = []
+        for _ in range(max(1, samples)):
+            readings.append(self.read_raw(timeout_ms=timeout_ms))
+        if len(readings) >= 4:
+            readings.sort()
+            readings = readings[1:-1]
+        return sum(readings) / len(readings)
+
+    def tare(self, samples=10):
+        self.offset = int(round(self.read_average(samples=samples, timeout_ms=400)))
+        self.tare_applied = True
+        return self.offset
+
+    def get_grams(self, samples=5):
+        raw = self.read_average(samples=samples, timeout_ms=250)
+        grams = (raw - self.offset) / self.scale_factor
+        return round(grams, 2), int(round(raw))
+
+    def calibrate(self, known_grams, samples=10):
+        if known_grams <= 0:
+            raise ValueError("Known calibration weight must be > 0 g")
+        raw = self.read_average(samples=samples, timeout_ms=400)
+        net = raw - self.offset
+        if abs(net) < 10:
+            raise ValueError("Net ADC delta too small; place weight on scale")
+        self.scale_factor = round(net / float(known_grams), 4)
+        return self.scale_factor
+
+    def load_calibration(self, path=SCALE_CAL_FILE):
+        try:
+            with open(path, "r") as f:
+                data = ujson.loads(f.read())
+            if "offset" in data:
+                self.offset = int(data["offset"])
+                self.tare_applied = True
+            if "scale_factor" in data and float(data["scale_factor"]) != 0:
+                self.scale_factor = float(data["scale_factor"])
+            print(f"Loaded scale cal: offset={self.offset}, factor={self.scale_factor}")
+            return True
+        except Exception:
+            return False
+
+    def save_calibration(self, path=SCALE_CAL_FILE):
+        try:
+            with open(path, "w") as f:
+                f.write(ujson.dumps({
+                    "offset": self.offset,
+                    "scale_factor": self.scale_factor,
+                }))
+            return True
+        except Exception as e:
+            print(f"Scale cal save error: {e}")
+            return False
 
 
 # ============================================================================
@@ -377,8 +486,11 @@ _ble_hum_handle = None
 _ble_press_handle = None
 _ble_elev_handle = None
 _ble_relay_handle = None
+_ble_weight_handle = None
+_ble_scale_cmd_handle = None
 _ble_conn_handle = None
 _ble_pending_cmds = []
+_scale_pending_cmds = []
 _ota_started = False
 _pending_ota_url = None
 _pending_reset = False
@@ -429,8 +541,9 @@ def start_webrepl():
 
 
 def start_ble():
-    """Start BLE advertising + Environmental Sensing GATT service (0x181A + Baro + Relay)."""
-    global _ble, _ble_temp_handle, _ble_hum_handle, _ble_press_handle, _ble_elev_handle, _ble_relay_handle, _ble_conn_handle
+    """Start BLE advertising + GATT services 0x181A (Env/Relay) and 0x181D (HX711 Scale)."""
+    global _ble, _ble_temp_handle, _ble_hum_handle, _ble_press_handle, _ble_elev_handle
+    global _ble_relay_handle, _ble_weight_handle, _ble_scale_cmd_handle, _ble_conn_handle
     try:
         import ubluetooth
         _ble = ubluetooth.BLE()
@@ -448,14 +561,35 @@ def start_ble():
                 ),
             ),
         )
-        ((
-            _ble_temp_handle,
-            _ble_hum_handle,
-            _ble_press_handle,
-            _ble_elev_handle,
-            _ble_relay_handle,
-        ),) = _ble.gatts_register_services((env_service,))
+        weight_service = (
+            ubluetooth.UUID(0x181D),
+            (
+                (ubluetooth.UUID(0x2A9D), ubluetooth.FLAG_READ | ubluetooth.FLAG_NOTIFY),
+                (
+                    ubluetooth.UUID(SCALE_CMD_UUID_STR),
+                    ubluetooth.FLAG_WRITE | ubluetooth.FLAG_WRITE_NO_RESPONSE,
+                ),
+            ),
+        )
+        (
+            (
+                _ble_temp_handle,
+                _ble_hum_handle,
+                _ble_press_handle,
+                _ble_elev_handle,
+                _ble_relay_handle,
+            ),
+            (
+                _ble_weight_handle,
+                _ble_scale_cmd_handle,
+            ),
+        ) = _ble.gatts_register_services((env_service, weight_service))
+        _ble.gatts_write(_ble_temp_handle, b"\x00\x00")
+        _ble.gatts_write(_ble_hum_handle, b"\x00\x00")
+        _ble.gatts_write(_ble_press_handle, b"\x00\x00\x00\x00")
+        _ble.gatts_write(_ble_elev_handle, b"\x00\x00\x00")
         _ble.gatts_write(_ble_relay_handle, b"\x00")
+        _ble.gatts_write(_ble_weight_handle, struct.pack("<iB", 0, 0))
 
         name_bytes = BLE_NAME.encode("utf-8")
         adv_data = bytearray(b"\x02\x01\x06") + bytearray([len(name_bytes) + 1, 0x09]) + name_bytes
@@ -479,12 +613,30 @@ def start_ble():
                         _ble_pending_cmds.append(raw_cmd)
                     except Exception:
                         pass
+                elif attr_handle == _ble_scale_cmd_handle:
+                    try:
+                        raw_cmd = _ble.gatts_read(_ble_scale_cmd_handle)
+                        _scale_pending_cmds.append(raw_cmd.decode("utf-8"))
+                    except Exception:
+                        pass
 
         _ble.irq(_ble_irq)
         _ble.gap_advertise(500000, adv_data=adv_data)
-        print(f"BLE advertising + GATT (0x181A) active as: {BLE_NAME}")
+        print(f"BLE advertising + GATT (0x181A + 0x181D) active as: {BLE_NAME}")
     except Exception as e:
         print(f"BLE not available: {e}")
+
+
+def update_ble_weight(weight_g, stable, overload):
+    """Update BLE GATT 0x2A9D (<iB: tenths of gram int32 LE + status flags byte)."""
+    if _ble is None or _ble_weight_handle is None or weight_g is None:
+        return
+    try:
+        flags = (1 if stable else 0) | (2 if overload else 0)
+        payload = struct.pack("<iB", int(round(weight_g * 10)), flags)
+        _ble.gatts_write(_ble_weight_handle, payload)
+    except Exception:
+        pass
 
 
 def update_ble_readings(temp, hum, pressure_hpa=None, altitude_m=None):
@@ -663,15 +815,59 @@ def _handle_command_text(cmd_text):
     return False
 
 
-def sub_cb(topic, msg):
-    """Callback for received MQTT messages ('regar', 'no_regar', 'reset', 'ota:<url>')."""
-    print(f"Received: topic={topic}, msg={msg}")
-    if topic == TOPIC_SUB:
+def _process_scale_command(cmd_text, scale):
+    global _pending_ota_url, _pending_reset
+    cmd = cmd_text.strip()
+    lower = cmd.lower()
+    if not cmd:
+        return False
+    if lower == "reset":
+        _pending_reset = True
+    elif lower.startswith("ota:"):
+        _pending_ota_url = cmd[4:].strip()
+    elif lower in ("tare", "tara"):
         try:
-            text = msg.decode("utf-8")
-        except Exception:
-            text = str(msg)
+            offset = scale.tare(samples=10)
+            scale.save_calibration()
+            print(f"Scale tare completed: offset={offset}")
+            return True
+        except Exception as e:
+            print(f"Scale tare failed: {e}")
+    elif lower.startswith("cal:"):
+        try:
+            known_g = float(cmd.split(":", 1)[1].strip())
+            factor = scale.calibrate(known_g, samples=10)
+            scale.save_calibration()
+            print(f"Scale calibrated ({known_g} g): factor={factor}")
+            return True
+        except Exception as e:
+            print(f"Scale calibration failed: {e}")
+    elif lower.startswith("factor:"):
+        try:
+            factor = float(cmd.split(":", 1)[1].strip())
+            if factor != 0:
+                scale.scale_factor = factor
+                scale.save_calibration()
+                print(f"Scale factor set to {factor}")
+                return True
+        except Exception as e:
+            print(f"Scale factor update failed: {e}")
+    else:
+        print(f"Unknown scale command: {cmd}")
+    return False
+
+
+def sub_cb(topic, msg):
+    """Callback for received MQTT messages on riego and balanza topics."""
+    print(f"Received: topic={topic}, msg={msg}")
+    try:
+        text = msg.decode("utf-8")
+    except Exception:
+        text = str(msg)
+    if topic == TOPIC_SUB:
         _handle_command_text(text)
+    elif topic == SCALE_TOPIC_SUB:
+        _scale_pending_cmds.append(text)
 
 
 def _process_ble_commands():
@@ -716,8 +912,9 @@ def connect_mqtt():
     try:
         client.connect()
         client.subscribe(TOPIC_SUB, qos=0)
+        client.subscribe(SCALE_TOPIC_SUB, qos=0)
         print(" Connected!")
-        print(f"Subscribed to: {TOPIC_SUB}")
+        print(f"Subscribed to: {TOPIC_SUB}, {SCALE_TOPIC_SUB}")
         return client
     except Exception as e:
         print(f" Failed: {e}")
@@ -729,6 +926,16 @@ def connect_mqtt():
         del client
         gc.collect()
         return None
+
+
+def _get_wifi_ip():
+    try:
+        sta_if = network.WLAN(network.STA_IF)
+        if sta_if.isconnected():
+            return sta_if.ifconfig()[0]
+    except Exception:
+        pass
+    return None
 
 
 def main():
@@ -755,24 +962,35 @@ def main():
 
     sensor = dht.DHT22(Pin(DHT_PIN))
     baro = BaroSensor(I2C_SDA_PIN, I2C_SCL_PIN, SEA_LEVEL_HPA)
+    scale = HX711(HX711_DT_PIN, HX711_SCK_PIN, scale_factor=HX711_SCALE_FACTOR)
+    if not scale.load_calibration():
+        try:
+            scale.tare(samples=8)
+            scale.save_calibration()
+        except Exception as e:
+            print(f"Initial HX711 tare skipped: {e}")
 
     print("\n" + "=" * 50)
-    print(f"ESP32 IoT Irrigation System Ready! v{FIRMWARE_VERSION}")
+    print(f"ESP32 IoT Irrigation + Scale Ready! v{FIRMWARE_VERSION}")
     print("=" * 50)
     print(f"Broker        : {MQTT_BROKER}:{MQTT_PORT}")
-    print(f"Publishing to : {TOPIC_PUB}")
-    print(f"Listening on  : {TOPIC_SUB}")
+    print(f"Publishing to : {TOPIC_PUB}, {SCALE_TOPIC_PUB}")
+    print(f"Listening on  : {TOPIC_SUB}, {SCALE_TOPIC_SUB}")
     print(f"I2C Pins      : SDA={I2C_SDA_PIN}, SCL={I2C_SCL_PIN} (baro={baro.chip or 'not found'})")
+    print(f"HX711 Pins    : DT={HX711_DT_PIN}, SCK={HX711_SCK_PIN}")
     print(f"Relay GPIO    : {RELAY_PIN} (active_low={RELAY_ACTIVE_LOW}, open_drain={RELAY_OPEN_DRAIN})")
-    print("Commands: 'regar', 'no_regar', 'relay:high', 'relay:low', 'relay:od', 'relay:pp', 'relay:pin:<n>', 'relay:test', 'reset', 'ota:<url>'")
+    print("Commands: 'regar', 'no_regar', 'relay:*', 'tare', 'cal:<g>', 'factor:<v>', 'reset', 'ota:<url>'")
     print("=" * 50 + "\n")
 
     last_publish = 0
+    last_scale_publish = 0
     last_temp = None
     last_hum = None
     last_pressure = None
     last_altitude = None
     last_baro_temp = None
+    recent_weights = []
+    hx711_ok = False
 
     while True:
         try:
@@ -806,7 +1024,50 @@ def main():
                 _force_publish_flag = False
                 force_publish = True
 
+            force_scale_publish = False
+            while _scale_pending_cmds:
+                if _process_scale_command(_scale_pending_cmds.pop(0), scale):
+                    recent_weights = []
+                    force_scale_publish = True
+
             current_time = time.time()
+
+            # Read HX711 scale every ~2 s (non-blocking timeout if absent)
+            if force_scale_publish or (current_time - last_scale_publish >= 2):
+                try:
+                    weight_g, raw = scale.get_grams(samples=4)
+                    if -1.5 < weight_g < 1.5:
+                        weight_g = 0.0
+                    recent_weights.append(weight_g)
+                    if len(recent_weights) > 3:
+                        recent_weights.pop(0)
+                    stable = (
+                        len(recent_weights) == 3
+                        and (max(recent_weights) - min(recent_weights)) <= 2.0
+                    )
+                    overload = weight_g > HX711_MAX_CAPACITY_G
+                    weight_kg = round(weight_g / 1000.0, 3)
+                    hx711_ok = True
+                    update_ble_weight(weight_g, stable, overload)
+                    scale_msg = ujson.dumps({
+                        "weight_g": weight_g,
+                        "weight_kg": weight_kg,
+                        "raw": raw,
+                        "offset": scale.offset,
+                        "scale_factor": scale.scale_factor,
+                        "tare_applied": scale.tare_applied,
+                        "stable": stable,
+                        "overload": overload,
+                        "max_capacity_g": HX711_MAX_CAPACITY_G,
+                        "client_id": CLIENT_ID,
+                        "firmware_type": FIRMWARE_TYPE,
+                        "firmware_version": FIRMWARE_VERSION,
+                    })
+                    client.publish(SCALE_TOPIC_PUB, scale_msg, qos=0)
+                    print(f"Scale: {weight_g:.1f} g ({weight_kg:.3f} kg) | raw={raw}")
+                except OSError:
+                    hx711_ok = False
+                last_scale_publish = current_time
 
             # Safety auto-shutoff if relay has been active too long
             if irrigation_active and RELAY_MAX_ON_SEC > 0 and relay_started_at > 0:
@@ -843,32 +1104,37 @@ def main():
                 elif bme_hum is not None:
                     last_hum = bme_hum
 
-                if last_temp is not None or last_pressure is not None:
-                    msg = ujson.dumps({
-                        "temp": last_temp,
-                        "humidity": last_hum,
-                        "pressure_hpa": last_pressure,
-                        "altitude_m": last_altitude,
-                        "baro_temp": last_baro_temp,
-                        "baro_sensor": baro.chip,
-                        "i2c_sda": I2C_SDA_PIN,
-                        "i2c_scl": I2C_SCL_PIN,
-                        "client_id": CLIENT_ID,
-                        "irrigation_active": irrigation_active,
-                        "relay_pin": RELAY_PIN,
-                        "relay_active_low": RELAY_ACTIVE_LOW,
-                        "relay_open_drain": RELAY_OPEN_DRAIN,
-                        "firmware_type": FIRMWARE_TYPE,
-                        "firmware_version": FIRMWARE_VERSION,
-                    })
-                    irrigation_status = "ACTIVE" if irrigation_active else "OFF"
-                    print(
-                        f"Temp: {last_temp}C | Hum: {last_hum}% | "
-                        f"Press: {last_pressure} hPa | Alt: {last_altitude} m | "
-                        f"Baro: {baro.chip} | Relay: {irrigation_status}"
-                    )
-                    update_ble_readings(last_temp, last_hum, last_pressure, last_altitude)
-                    client.publish(TOPIC_PUB, msg, qos=0)
+                msg = ujson.dumps({
+                    "temp": last_temp,
+                    "humidity": last_hum,
+                    "pressure_hpa": last_pressure,
+                    "altitude_m": last_altitude,
+                    "baro_temp": last_baro_temp,
+                    "baro_sensor": baro.chip,
+                    "dht_ok": dht_temp is not None,
+                    "hx711_ok": hx711_ok,
+                    "hx711_dt": HX711_DT_PIN,
+                    "hx711_sck": HX711_SCK_PIN,
+                    "ble_name": BLE_NAME,
+                    "ip": _get_wifi_ip(),
+                    "i2c_sda": I2C_SDA_PIN,
+                    "i2c_scl": I2C_SCL_PIN,
+                    "client_id": CLIENT_ID,
+                    "irrigation_active": irrigation_active,
+                    "relay_pin": RELAY_PIN,
+                    "relay_active_low": RELAY_ACTIVE_LOW,
+                    "relay_open_drain": RELAY_OPEN_DRAIN,
+                    "firmware_type": FIRMWARE_TYPE,
+                    "firmware_version": FIRMWARE_VERSION,
+                })
+                irrigation_status = "ACTIVE" if irrigation_active else "OFF"
+                print(
+                    f"Temp: {last_temp}C | Hum: {last_hum}% | "
+                    f"Press: {last_pressure} hPa | Alt: {last_altitude} m | "
+                    f"Baro: {baro.chip} | DHT: {dht_temp is not None} | Relay: {irrigation_status}"
+                )
+                update_ble_readings(last_temp, last_hum, last_pressure, last_altitude)
+                client.publish(TOPIC_PUB, msg, qos=0)
                 last_publish = current_time
 
             time.sleep(0.1)

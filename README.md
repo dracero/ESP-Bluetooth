@@ -14,7 +14,7 @@ Repositorio unificado dentro de `/run/media/dracero/DiscoMecanico/AIProjects/Mob
 - `esp32/` — Firmwares MicroPython autocontenidos con OTA (HTTP + WebREPL), MQTT TLS y BLE.
   - `esp32/.env.example` — plantilla de variables de entorno (Wi-Fi, MQTT, OTA, pines).
   - `esp32/README.md` — guía detallada de cableado eléctrico y comandos.
-  - `esp32/riego/main.py` (`v2.1.0`) y `esp32/riego/diagram.json` (DHT22 + autodetección I2C BMP180/BMP280/BME280 + Relé 5V).
+  - `esp32/riego/main.py` (`v2.2.0`) y `esp32/riego/diagram.json` (firmware unificado: DHT22 + I2C BMP180/BMP280/BME280 + Relé 5V + HX711 `DT=4`/`SCK=5`).
   - `esp32/balanza/main.py` (`v1.0.1`) y `esp32/balanza/diagram.json`.
 - `web/` — Aplicación web en **Astro** + puente HTTP/MQTT integrado + **Centro de Actualizaciones OTA**.
   - `web/src/pages/index.astro` y `web/src/styles/app.css` — interfaz web con vistas **Riego**, **Peso** y **Actualizaciones OTA** (Wi-Fi y Web BLE).
