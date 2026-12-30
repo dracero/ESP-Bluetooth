@@ -14,7 +14,7 @@ from machine import Pin
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "balanza"
-FIRMWARE_VERSION = "1.0.2"
+FIRMWARE_VERSION = "1.0.3"
 
 CAL_FILE = "scale_cal.json"
 SCALE_CMD_UUID_STR = "a0010001-fada-4e41-8000-00805f9b34fb"
@@ -59,6 +59,8 @@ HX711_SCALE_FACTOR = float(_dev_env.get("HX711_SCALE_FACTOR", "420.0"))
 HX711_MAX_CAPACITY_G = float(_dev_env.get("HX711_MAX_CAPACITY_G", "5000.0"))
 HX711_ZERO_TRACK_G = float(_dev_env.get("HX711_ZERO_TRACK_G", "6.0"))
 HX711_DEADBAND_G = float(_dev_env.get("HX711_DEADBAND_G", "2.5"))
+HA_DISCOVERY_ENABLED = str(_dev_env.get("HA_DISCOVERY_ENABLED", "true")).strip().lower() in ("1", "true", "yes", "si", "on")
+HA_DISCOVERY_PREFIX = _dev_env.get("HA_DISCOVERY_PREFIX", "homeassistant").strip("/")
 PUBLISH_INTERVAL_SEC = int(_dev_env.get("PUBLISH_INTERVAL_SEC", "2"))
 BLE_NAME = _dev_env.get("BLE_NAME", "ESP32-Balanza-IoT")
 
@@ -359,6 +361,72 @@ def _process_command(cmd_text, scale):
     return False
 
 
+def publish_ha_discovery(client):
+    """Publish retained Home Assistant MQTT Auto-Discovery configs for the standalone scale."""
+    if not HA_DISCOVERY_ENABLED or not HA_DISCOVERY_PREFIX:
+        return
+    scale_state = TOPIC_PUB.decode("utf-8")
+    scale_cmd = TOPIC_SUB.decode("utf-8")
+    device = {
+        "identifiers": [CLIENT_ID],
+        "name": "ESP32 FADENA Balanza",
+        "manufacturer": "FADENA IoT",
+        "model": "ESP32-S3 (HX711 5 kg)",
+        "sw_version": FIRMWARE_VERSION,
+    }
+    entities = [
+        ("sensor", "weight_g", {
+            "name": "Peso (g)",
+            "state_topic": scale_state,
+            "value_template": "{{ value_json.weight_g }}",
+            "unit_of_measurement": "g",
+            "device_class": "weight",
+            "state_class": "measurement",
+        }),
+        ("sensor", "weight_kg", {
+            "name": "Peso (kg)",
+            "state_topic": scale_state,
+            "value_template": "{{ value_json.weight_kg }}",
+            "unit_of_measurement": "kg",
+            "device_class": "weight",
+            "state_class": "measurement",
+        }),
+        ("binary_sensor", "overload", {
+            "name": "Sobrecarga balanza",
+            "state_topic": scale_state,
+            "value_template": "{{ 'ON' if value_json.overload else 'OFF' }}",
+            "device_class": "problem",
+        }),
+        ("button", "tare", {
+            "name": "Tarar balanza (0 g)",
+            "command_topic": scale_cmd,
+            "payload_press": "tare",
+            "icon": "mdi:scale-balance",
+            "entity_category": "config",
+        }),
+        ("button", "reset", {
+            "name": "Reiniciar Balanza",
+            "command_topic": scale_cmd,
+            "payload_press": "reset",
+            "device_class": "restart",
+            "entity_category": "config",
+        }),
+    ]
+    count = 0
+    try:
+        for component, obj_id, cfg in entities:
+            cfg["unique_id"] = f"{CLIENT_ID}_{obj_id}"
+            cfg["device"] = device
+            topic = f"{HA_DISCOVERY_PREFIX}/{component}/{CLIENT_ID}/{obj_id}/config".encode("utf-8")
+            client.publish(topic, ujson.dumps(cfg).encode("utf-8"), retain=True, qos=0)
+            count += 1
+            time.sleep_ms(30)
+        gc.collect()
+        print(f"HA MQTT Discovery published ({count} entities)")
+    except Exception as e:
+        print(f"HA MQTT Discovery error after {count} entities: {e}")
+
+
 def connect_mqtt():
     """Connect to EMQX Cloud MQTT broker with TLS (SNI)."""
     gc.collect()
@@ -386,6 +454,7 @@ def connect_mqtt():
         client.subscribe(TOPIC_SUB, qos=0)
         print(" Connected!")
         print(f"Subscribed to: {TOPIC_SUB}")
+        publish_ha_discovery(client)
         return client
     except Exception as e:
         print(f" Failed: {e}")

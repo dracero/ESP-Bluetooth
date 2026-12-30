@@ -18,7 +18,7 @@ from machine import I2C, Pin, SoftI2C
 from umqtt.simple import MQTTClient
 
 FIRMWARE_TYPE = "riego"
-FIRMWARE_VERSION = "2.2.2"
+FIRMWARE_VERSION = "2.2.3"
 RELAY_CFG_FILE = "relay_cfg.json"
 SCALE_CAL_FILE = "scale_cal.json"
 BARO_CFG_FILE = "baro_cfg.json"
@@ -90,6 +90,10 @@ HX711_SCALE_FACTOR = float(_dev_env.get("HX711_SCALE_FACTOR", "420.0"))
 HX711_MAX_CAPACITY_G = float(_dev_env.get("HX711_MAX_CAPACITY_G", "5000.0"))
 HX711_ZERO_TRACK_G = float(_dev_env.get("HX711_ZERO_TRACK_G", "6.0"))
 HX711_DEADBAND_G = float(_dev_env.get("HX711_DEADBAND_G", "2.5"))
+
+# Home Assistant MQTT Auto-Discovery (retained configs under <prefix>/<component>/<node>/<object>/config)
+HA_DISCOVERY_ENABLED = _parse_bool(_dev_env.get("HA_DISCOVERY_ENABLED", "true"), True)
+HA_DISCOVERY_PREFIX = _dev_env.get("HA_DISCOVERY_PREFIX", "homeassistant").strip("/")
 
 
 # ============================================================================
@@ -953,6 +957,136 @@ def _process_ble_commands():
     return changed
 
 
+def publish_ha_discovery(client):
+    """Publish retained Home Assistant MQTT Auto-Discovery configs for all entities."""
+    if not HA_DISCOVERY_ENABLED or not HA_DISCOVERY_PREFIX:
+        return
+    riego_state = TOPIC_PUB.decode("utf-8")
+    riego_cmd = TOPIC_SUB.decode("utf-8")
+    scale_state = SCALE_TOPIC_PUB.decode("utf-8")
+    scale_cmd = SCALE_TOPIC_SUB.decode("utf-8")
+    device = {
+        "identifiers": [CLIENT_ID],
+        "name": "ESP32 FADENA",
+        "manufacturer": "FADENA IoT",
+        "model": "ESP32-S3 (DHT22 + BMP280 + HX711 + Relé)",
+        "sw_version": FIRMWARE_VERSION,
+    }
+    entities = [
+        ("sensor", "temp", {
+            "name": "Temperatura",
+            "state_topic": riego_state,
+            "value_template": "{{ value_json.temp }}",
+            "unit_of_measurement": "°C",
+            "device_class": "temperature",
+            "state_class": "measurement",
+        }),
+        ("sensor", "humidity", {
+            "name": "Humedad",
+            "state_topic": riego_state,
+            "value_template": "{{ value_json.humidity }}",
+            "unit_of_measurement": "%",
+            "device_class": "humidity",
+            "state_class": "measurement",
+        }),
+        ("sensor", "pressure", {
+            "name": "Presión atmosférica",
+            "state_topic": riego_state,
+            "value_template": "{{ value_json.pressure_hpa }}",
+            "unit_of_measurement": "hPa",
+            "device_class": "atmospheric_pressure",
+            "state_class": "measurement",
+        }),
+        ("sensor", "altitude", {
+            "name": "Altitud",
+            "state_topic": riego_state,
+            "value_template": "{{ value_json.altitude_m }}",
+            "unit_of_measurement": "m",
+            "icon": "mdi:altimeter",
+            "state_class": "measurement",
+        }),
+        ("sensor", "qnh", {
+            "name": "Presión referencia QNH",
+            "state_topic": riego_state,
+            "value_template": "{{ value_json.sea_level_hpa }}",
+            "unit_of_measurement": "hPa",
+            "device_class": "atmospheric_pressure",
+            "entity_category": "diagnostic",
+        }),
+        ("sensor", "weight_g", {
+            "name": "Peso (g)",
+            "state_topic": scale_state,
+            "value_template": "{{ value_json.weight_g }}",
+            "unit_of_measurement": "g",
+            "device_class": "weight",
+            "state_class": "measurement",
+        }),
+        ("sensor", "weight_kg", {
+            "name": "Peso (kg)",
+            "state_topic": scale_state,
+            "value_template": "{{ value_json.weight_kg }}",
+            "unit_of_measurement": "kg",
+            "device_class": "weight",
+            "state_class": "measurement",
+        }),
+        ("binary_sensor", "overload", {
+            "name": "Sobrecarga balanza",
+            "state_topic": scale_state,
+            "value_template": "{{ 'ON' if value_json.overload else 'OFF' }}",
+            "device_class": "problem",
+        }),
+        ("switch", "irrigation", {
+            "name": "Riego",
+            "state_topic": riego_state,
+            "command_topic": riego_cmd,
+            "value_template": "{{ 'regar' if value_json.irrigation_active else 'no_regar' }}",
+            "payload_on": "regar",
+            "payload_off": "no_regar",
+            "icon": "mdi:water-pump",
+        }),
+        ("button", "tare", {
+            "name": "Tarar balanza (0 g)",
+            "command_topic": scale_cmd,
+            "payload_press": "tare",
+            "icon": "mdi:scale-balance",
+            "entity_category": "config",
+        }),
+        ("number", "cal_altitude", {
+            "name": "Calibrar altitud real",
+            "command_topic": riego_cmd,
+            "command_template": "alt:{{ value }}",
+            "min": -500,
+            "max": 9000,
+            "step": 1,
+            "mode": "box",
+            "unit_of_measurement": "m",
+            "icon": "mdi:altimeter",
+            "optimistic": True,
+            "entity_category": "config",
+        }),
+        ("button", "reset", {
+            "name": "Reiniciar ESP32",
+            "command_topic": riego_cmd,
+            "payload_press": "reset",
+            "device_class": "restart",
+            "entity_category": "config",
+        }),
+    ]
+    count = 0
+    try:
+        for component, obj_id, cfg in entities:
+            cfg["unique_id"] = f"{CLIENT_ID}_{obj_id}"
+            cfg["device"] = device
+            topic = f"{HA_DISCOVERY_PREFIX}/{component}/{CLIENT_ID}/{obj_id}/config".encode("utf-8")
+            client.publish(topic, ujson.dumps(cfg).encode("utf-8"), retain=True, qos=0)
+            count += 1
+            time.sleep_ms(30)
+        gc.collect()
+        print(f"HA MQTT Discovery published ({count} entities)")
+    except Exception as e:
+        print(f"HA MQTT Discovery error after {count} entities: {e}")
+
+
 def connect_mqtt():
     """Connect to EMQX Cloud MQTT broker with TLS (SNI) and clean up on failure."""
     gc.collect()
@@ -981,6 +1115,7 @@ def connect_mqtt():
         client.subscribe(SCALE_TOPIC_SUB, qos=0)
         print(" Connected!")
         print(f"Subscribed to: {TOPIC_SUB}, {SCALE_TOPIC_SUB}")
+        publish_ha_discovery(client)
         return client
     except Exception as e:
         print(f" Failed: {e}")

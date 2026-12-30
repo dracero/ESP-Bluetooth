@@ -1,0 +1,135 @@
+# =============================================================================
+# Integración MQTT de Mobile_FADENA para Home Assistant (EMQX Cloud Serverless)
+# =============================================================================
+# Uso:
+#   1. En Home Assistant, desactivar "Habilitar descubrimiento" en la integración MQTT
+#      (Ajustes -> Dispositivos y servicios -> MQTT -> Configuración de MQTT).
+#      Motivo: EMQX Cloud Serverless limita cada cliente a 10 suscripciones.
+#   2. Pegar todo este bloque al final de tu configuration.yaml.
+#      (Si ya tenés una sección `mqtt:`, combiná las claves sin repetir `mqtt:`.)
+#   3. Ir a Herramientas para desarrolladores -> YAML -> Comprobar configuración
+#      -> Entidades MQTT configuradas manualmente (o reiniciar Home Assistant).
+#
+# Consumo en EMQX: solo 2 suscripciones (`fadena/riego/estado` y `fadena/balanza/estado`).
+# Todas las entidades quedan agrupadas bajo el dispositivo "ESP32 FADENA".
+# =============================================================================
+
+mqtt:
+  sensor:
+    - name: "FADENA Temperatura"
+      unique_id: fadena_id_riego_temp
+      state_topic: "fadena/riego/estado"
+      value_template: "{{ value_json.temp }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      device: &fadena_dev
+        identifiers: ["fadena_id_riego"]
+        name: "ESP32 FADENA"
+        manufacturer: "FADENA IoT"
+        model: "ESP32-S3 (DHT22 + BMP280 + HX711 + Relé)"
+
+    - name: "FADENA Humedad"
+      unique_id: fadena_id_riego_humidity
+      state_topic: "fadena/riego/estado"
+      value_template: "{{ value_json.humidity }}"
+      unit_of_measurement: "%"
+      device_class: humidity
+      state_class: measurement
+      device: *fadena_dev
+
+    - name: "FADENA Presión atmosférica"
+      unique_id: fadena_id_riego_pressure
+      state_topic: "fadena/riego/estado"
+      value_template: "{{ value_json.pressure_hpa }}"
+      unit_of_measurement: "hPa"
+      device_class: atmospheric_pressure
+      state_class: measurement
+      device: *fadena_dev
+
+    - name: "FADENA Altitud"
+      unique_id: fadena_id_riego_altitude
+      state_topic: "fadena/riego/estado"
+      value_template: "{{ value_json.altitude_m }}"
+      unit_of_measurement: "m"
+      icon: mdi:altimeter
+      state_class: measurement
+      device: *fadena_dev
+
+    - name: "FADENA Presión referencia QNH"
+      unique_id: fadena_id_riego_qnh
+      state_topic: "fadena/riego/estado"
+      value_template: "{{ value_json.sea_level_hpa }}"
+      unit_of_measurement: "hPa"
+      device_class: atmospheric_pressure
+      entity_category: diagnostic
+      device: *fadena_dev
+
+    - name: "FADENA Peso (g)"
+      unique_id: fadena_id_riego_weight_g
+      state_topic: "fadena/balanza/estado"
+      value_template: "{{ value_json.weight_g }}"
+      unit_of_measurement: "g"
+      device_class: weight
+      state_class: measurement
+      device: *fadena_dev
+
+    - name: "FADENA Peso (kg)"
+      unique_id: fadena_id_riego_weight_kg
+      state_topic: "fadena/balanza/estado"
+      value_template: "{{ value_json.weight_kg }}"
+      unit_of_measurement: "kg"
+      device_class: weight
+      state_class: measurement
+      device: *fadena_dev
+
+  binary_sensor:
+    - name: "FADENA Sobrecarga balanza"
+      unique_id: fadena_id_riego_overload
+      state_topic: "fadena/balanza/estado"
+      value_template: "{{ 'ON' if value_json.overload else 'OFF' }}"
+      device_class: problem
+      device: *fadena_dev
+
+  switch:
+    - name: "FADENA Riego"
+      unique_id: fadena_id_riego_irrigation
+      state_topic: "fadena/riego/estado"
+      command_topic: "fadena/riego/cmd"
+      value_template: "{{ 'regar' if value_json.irrigation_active else 'no_regar' }}"
+      payload_on: "regar"
+      payload_off: "no_regar"
+      icon: mdi:water-pump
+      device: *fadena_dev
+
+  number:
+    - name: "FADENA Calibrar altitud real"
+      unique_id: fadena_id_riego_cal_altitude
+      command_topic: "fadena/riego/cmd"
+      command_template: "alt:{{ value }}"
+      min: -500
+      max: 9000
+      step: 1
+      mode: box
+      unit_of_measurement: "m"
+      icon: mdi:altimeter
+      optimistic: true
+      entity_category: config
+      device: *fadena_dev
+
+  button:
+    - name: "FADENA Tarar balanza (0 g)"
+      unique_id: fadena_id_riego_tare
+      command_topic: "fadena/balanza/cmd"
+      payload_press: "tare"
+      icon: mdi:scale-balance
+      entity_category: config
+      device: *fadena_dev
+
+    - name: "FADENA Reiniciar ESP32"
+      unique_id: fadena_id_riego_reset
+      command_topic: "fadena/riego/cmd"
+      payload_press: "reset"
+      device_class: restart
+      entity_category: config
+      device: *fadena_dev

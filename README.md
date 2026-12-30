@@ -14,8 +14,11 @@ Repositorio unificado dentro de `/run/media/dracero/DiscoMecanico/AIProjects/Mob
 - `esp32/` — Firmwares MicroPython autocontenidos con OTA (HTTP + WebREPL), MQTT TLS y BLE.
   - `esp32/.env.example` — plantilla de variables de entorno (Wi-Fi, MQTT, OTA, pines).
   - `esp32/README.md` — guía detallada de cableado eléctrico y comandos.
-  - `esp32/riego/main.py` (`v2.2.2`) y `esp32/riego/diagram.json` (firmware unificado: DHT22 + I2C BMP180/BMP280/BME280 con calibración `alt:`/`qnh:` + Relé 5V + HX711 `DT=4`/`SCK=5` con Auto Zero-Tracking en RAM).
-  - `esp32/balanza/main.py` (`v1.0.2`) y `esp32/balanza/diagram.json`.
+  - `esp32/riego/main.py` (`v2.2.3`) y `esp32/riego/diagram.json` (firmware unificado: DHT22 + I2C BMP180/BMP280/BME280 con calibración `alt:`/`qnh:` + Relé 5V + HX711 `DT=4`/`SCK=5` con Auto Zero-Tracking en RAM + Home Assistant MQTT Auto-Discovery).
+  - `esp32/balanza/main.py` (`v1.0.3`) y `esp32/balanza/diagram.json` (incluye Home Assistant MQTT Auto-Discovery).
+- `HomeAssistant/` — Guía para estudiantes y archivo YAML listo para integrar el ESP32-S3 en **Home Assistant**.
+  - `HomeAssistant/README.md` — paso a paso completo (conexión TLS `8883`, límite de 10 suscripciones en EMQX Serverless, YAML y alternativa Mosquitto local).
+  - `HomeAssistant/mqtt_fadena.yaml` — definición de las 12 entidades agrupadas bajo `ESP32 FADENA` usando solo 2 suscripciones MQTT.
 - `web/` — Aplicación web en **Astro** + puente HTTP/MQTT integrado + **Centro de Actualizaciones OTA**.
   - `web/src/pages/index.astro` y `web/src/styles/app.css` — interfaz web con vistas **Riego**, **Peso** y **Actualizaciones OTA** (Wi-Fi y Web BLE).
   - `web/scripts/api-server.mjs` — servidor Node.js (`:8000`) que conecta por MQTT TLS al broker EMQX Cloud y expone la API REST con CORS abierto.
@@ -72,7 +75,7 @@ JAVA_HOME=/home/dracero/.local/jdk-17 /home/dracero/.local/gradle/bin/gradle ass
 
 ---
 
-## 2. Firmware ESP32 / ESP32-S3 — Riego + Sensor Barométrico I2C + HX711 (`esp32/riego/main.py` · `v2.2.2`)
+## 2. Firmware ESP32 / ESP32-S3 — Riego + Sensor Barométrico I2C + HX711 (`esp32/riego/main.py` · `v2.2.3`)
 
 Soporta **DHT22** (`GPIO 15`), **sensor barométrico I2C** con autodetección automática (`BMP180` `0x55`, `BMP280` `0x58` y `BME280` `0x60`) para **temperatura, presión (`hPa`) y altitud (`m`)**, y **balanza HX711** (`DT=GPIO 4`, `SCK=GPIO 5`) con **Auto Zero-Tracking en RAM**, publicando también por BLE (`0x2A6D` presión, `0x2A6C` altitud y `0x181D`/`0x2A9D` peso).
 
@@ -163,7 +166,7 @@ RELAY_OPEN_DRAIN=true
 
 ---
 
-## 3. Firmware ESP32-S3 — Balanza 5 kg HX711 (`esp32/balanza/main.py` · `v1.0.2`)
+## 3. Firmware ESP32-S3 — Balanza 5 kg HX711 (`esp32/balanza/main.py` · `v1.0.3`)
 
 Firmware MicroPython **100% autocontenido** (incluye la clase `HX711` dentro del mismo `main.py` para permitir OTA de un solo archivo) para el kit de **celda de carga de 5 kg + ADC HX711 (24 bits)**.
 
@@ -188,6 +191,7 @@ Firmware MicroPython **100% autocontenido** (incluye la clase `HX711` dentro del
   2. Colocar un peso conocido (por ejemplo `1000` g), ingresar `1000` y tocar **Calibrar** (envía `cal:1000`).
   3. El `offset` y el `scale_factor` quedan guardados en `scale_cal.json` dentro de la flash del ESP32-S3.
 - **MQTT**: publica en `fadena/balanza/estado`, escucha en `fadena/balanza/cmd`: `tare`, `cal:<gramos>`, `factor:<valor>`, `reset`, `ota:<url>`.
+- **Home Assistant MQTT Auto-Discovery**: `v2.2.3` (12 entidades) y `v1.0.3` (5 entidades) publican configuraciones retenidas en `homeassistant/<tipo>/<CLIENT_ID>/<id>/config` (`HA_DISCOVERY_ENABLED=true`, `HA_DISCOVERY_PREFIX=homeassistant` en `esp32/.env.example`).
 - **Auto Zero-Tracking (AZT) en RAM**: absorbe deriva térmica o mecánica lenta en vacío **sin escribir en flash**, usando promedio de **6 muestras** (`samples=6`), ventana de seguimiento `HX711_ZERO_TRACK_G=6.0` (con salto entre lecturas `≤ 1.0 g`), suavizado EMA adaptativo para variaciones `< 3.0 g` y banda muerta en cero `HX711_DEADBAND_G=2.5`. Los acumuladores internos se reinician limpiamente tras ejecutar `tare`, `cal:` o `factor:`.
 - **BLE**: `ESP32-Balanza-IoT`, servicio `0x181D`, característica `0x2A9D` (`<iB`) y comandos UTF-8 en `a0010001-fada-4e41-8000-00805f9b34fb`.
 
@@ -225,3 +229,17 @@ En la vista de **Riego** de la web Astro se muestran **Presión atmosférica (`h
 1. **Descargar `main.py` / ver código**: descarga directa de `esp32-riego-main.py` o `esp32-balanza-main.py`.
 2. **OTA HTTP vía MQTT (`ota:<url>`)**: envía el comando `ota:http://<IP-DE-TU-PC>:8000/ota/riego/main.py` (o `/ota/balanza/main.py`). **Usá siempre la IP LAN de la PC y nunca `localhost`**, ya que el ESP32 no puede alcanzar `localhost`.
 3. **WebREPL directo desde el navegador (`ws://<IP-ESP32>:8266`)**: ingresá la IP local del ESP32-S3 y tu `TU_WEBREPL_PASS` (definida en el `.env` de la flash del ESP32). Requiere abrir la web por `http://` en la red local (no `https://`).
+
+---
+
+## 5. Integración con Home Assistant (`HomeAssistant/`)
+
+La guía paso a paso para estudiantes y el archivo YAML listo para pegar están en:
+- [HomeAssistant/README.md](HomeAssistant/README.md) — instrucciones completas de configuración y resolución de problemas.
+- [HomeAssistant/mqtt_fadena.yaml](HomeAssistant/mqtt_fadena.yaml) — 12 entidades agrupadas bajo **`ESP32 FADENA`**.
+
+### Puntos clave
+- **TLS obligatorio en EMQX (`8883`):** en **Home Assistant → MQTT → `Otros ajustes`**, cambiar **Validación del certificado del bróker** de `Apagado` a **`Automático`** *(en Home Assistant 2026.x ya no existe el interruptor "Modo avanzado" del perfil)*.
+- **Límite de 10 suscripciones en EMQX Cloud Serverless:** aunque los firmwares `v2.2.3` (`riego`, 12 entidades) y `v1.0.3` (`balanza`, 5 entidades) ya publican **Auto-Discovery** retenido en `homeassistant/.../config`, el broker Serverless bloquea más de 10 suscripciones por cliente (`Quota exceeded`, código MQTT 5 `151`).
+  - **Con EMQX Cloud (Opción A):** desactivar **Habilitar descubrimiento** en la integración MQTT de HA, recargar y copiar [HomeAssistant/mqtt_fadena.yaml](HomeAssistant/mqtt_fadena.yaml) en `configuration.yaml` (solo consume **2 suscripciones**).
+  - **Con Mosquitto local (Opción B):** apuntar el ESP32 al add-on Mosquitto de Home Assistant y dejar el Auto-Discovery activado para que el dispositivo aparezca solo sin editar YAML.
